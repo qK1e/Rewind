@@ -2,9 +2,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { parseClaudeTranscript } from './adapters/claude'
 import { parseGenericSession, parseSessionText } from './adapters/generic'
-import { parseOpencodeSession, type OpencodeRawSession } from './adapters/opencode'
-import { createDemoSession } from './demo/demoSession'
-import type { Session, SessionMeta, SessionSource } from './model'
+import {
+  buildOpencodeSnapshotPlan,
+  parseOpencodeSession,
+  type OpencodeRawSession,
+} from './adapters/opencode'
+import { createDemoSession, createLegacyDemoSession } from './demo/demoSession'
+import type { FileDelta, FsDelta, Session, SessionMeta, SessionSource } from './model'
 
 interface OpencodeSessionSummary {
   id: string
@@ -36,9 +40,34 @@ export async function listOpencodeSessions(): Promise<SessionMeta[]> {
   }))
 }
 
+async function loadOpencodeDeltas(raw: OpencodeRawSession): Promise<FsDelta[]> {
+  const plan = buildOpencodeSnapshotPlan(raw)
+  if (!plan) return []
+
+  const deltas: FsDelta[] = []
+  for (const step of plan.steps) {
+    try {
+      const files = await invoke<FileDelta[]>('opencode_snapshot_delta', {
+        projectId: plan.projectId,
+        worktree: plan.worktree,
+        beforeTree: step.beforeTree,
+        afterTree: step.afterTree,
+      })
+      const usable = files.filter((file) => !file.binary || file.kind === 'delete')
+      if (usable.length > 0) deltas.push({ eventId: step.eventId, files: usable })
+    } catch {
+      continue
+    }
+  }
+  return deltas
+}
+
 export async function loadOpencodeSession(id: string): Promise<Session> {
   const raw = await invoke<OpencodeRawSession>('opencode_load_session', { sessionId: id })
-  return parseOpencodeSession(raw)
+  const session = parseOpencodeSession(raw)
+  const deltas = await loadOpencodeDeltas(raw)
+  if (deltas.length > 0) session.fsDeltas = deltas
+  return session
 }
 
 export async function loadSessionFromPath(
@@ -66,6 +95,10 @@ export function detectSource(path: string): SessionSource {
 
 export function loadDemoSession(): Session {
   return createDemoSession()
+}
+
+export function loadLegacyDemoSession(): Session {
+  return createLegacyDemoSession()
 }
 
 export { parseGenericSession, parseSessionText }

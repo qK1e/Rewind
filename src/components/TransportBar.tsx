@@ -69,7 +69,7 @@ export function TransportBar({
         data-testid="scrubber"
         min={0}
         max={Math.max(1, totalMs)}
-        step={10}
+        step={1}
         value={Math.min(time, totalMs)}
         onChange={(event) => onSeek(Number(event.target.value))}
         disabled={disabled}

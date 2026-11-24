@@ -1,10 +1,11 @@
-import type { Session } from '../model'
+import type { FileDelta, FsDelta, Session } from '../model'
 import { buildSchedule, DEFAULT_TIMING, type ScheduledStep, type TimingOptions } from './timing'
 import { normalizePath, VirtualFs, type FileSeed, type FsMutation } from './virtualFs'
 import { clamp01 } from './typing'
 
 export interface ReplayStep extends ScheduledStep {
   fs: FsMutation | null
+  fsDelta: FsDelta | null
   seed: FileSeed | null
   conflict: boolean
 }
@@ -24,29 +25,97 @@ export interface Replay {
 
 const SNAPSHOT_INTERVAL = 40
 
+export function deltaHasPath(delta: FsDelta | null, path: string | null): boolean {
+  if (!delta || !path) return false
+  const target = normalizePath(path)
+  return delta.files.some((file) => normalizePath(file.path) === target)
+}
+
+export function deltaPaths(delta: FsDelta | null): string[] {
+  return delta ? delta.files.map((file) => normalizePath(file.path)) : []
+}
+
+export function applyFsDelta(files: Map<string, string>, delta: FsDelta): void {
+  for (const file of delta.files) {
+    const path = normalizePath(file.path)
+    if (file.kind === 'delete' || file.after === null) {
+      files.delete(path)
+      continue
+    }
+    if (file.binary) continue
+    files.set(path, file.after)
+  }
+}
+
+function applyDeltaFiles(files: Map<string, string>, delta: FsDelta | null): void {
+  if (delta) applyFsDelta(files, delta)
+}
+
+function syncVirtualFs(fs: VirtualFs, delta: FsDelta | null): void {
+  if (!delta) return
+  for (const file of delta.files) {
+    if (file.kind === 'delete' || file.after === null) {
+      fs.forget(file.path)
+      continue
+    }
+    if (file.binary) continue
+    fs.reconstruct(file.path, file.after)
+  }
+}
+
+function applyMutation(
+  files: Map<string, string>,
+  mutation: FsMutation | null,
+  delta: FsDelta | null,
+): void {
+  if (!mutation || mutation.conflict || deltaHasPath(delta, mutation.path)) return
+  files.set(mutation.path, mutation.after)
+}
+
+function deltaFile(delta: FsDelta | null, path: string | null): FileDelta | null {
+  if (!delta || !path) return null
+  const target = normalizePath(path)
+  return delta.files.find((file) => normalizePath(file.path) === target) ?? null
+}
+
+export function deltaFileForPath(delta: FsDelta | null, path: string | null): FileDelta | null {
+  return deltaFile(delta, path)
+}
+
 export function buildReplay(session: Session, options: TimingOptions = DEFAULT_TIMING): Replay {
   const schedule = buildSchedule(session.events, options)
   const fs = new VirtualFs()
   const steps: ReplayStep[] = []
-  const snapshots: ReplaySnapshot[] = [{ at: 0, files: fs.snapshot() }]
+  const deltas = new Map((session.fsDeltas ?? []).map((delta) => [delta.eventId, delta]))
+  const state = new Map<string, string>()
+  const snapshots: ReplaySnapshot[] = [{ at: 0, files: new Map(state) }]
 
   schedule.forEach((scheduled, index) => {
     const tool = scheduled.event.kind === 'tool' ? scheduled.event.tool : null
+    const delta = deltas.get(scheduled.event.id) ?? null
     const seed =
       tool?.name === 'read_file' && tool.content !== undefined
         ? fs.seed(tool.path, tool.content)
         : null
+    if (seed) state.set(normalizePath(seed.path), seed.content)
+
     const mutation = tool ? fs.apply(tool) : null
+    const conflict =
+      mutation && deltaHasPath(delta, mutation.path) ? false : (mutation?.conflict ?? false)
+    applyMutation(state, mutation, delta)
+    applyDeltaFiles(state, delta)
+    syncVirtualFs(fs, delta)
 
     steps.push({
       ...scheduled,
       fs: mutation,
+      fsDelta: delta,
       seed,
-      conflict: mutation?.conflict ?? false,
+      conflict,
     })
 
     if ((index + 1) % SNAPSHOT_INTERVAL === 0) {
-      snapshots.push({ at: index + 1, files: fs.snapshot() })
+      snapshots.push({ at: index + 1, files: new Map(state) })
     }
   })
 
@@ -57,7 +126,7 @@ export function buildReplay(session: Session, options: TimingOptions = DEFAULT_T
     steps,
     totalMs: last ? last.startMs + last.durationMs : 0,
     snapshots,
-    finalFiles: fs.snapshot(),
+    finalFiles: new Map(state),
   }
 }
 
@@ -73,9 +142,9 @@ export function filesAt(replay: Replay, appliedSteps: number): Map<string, strin
   const files = new Map(snapshot.files)
   for (let index = snapshot.at; index < target; index += 1) {
     const step = replay.steps[index]
-    if (step.seed) files.set(step.seed.path, step.seed.content)
-    const mutation = step.fs
-    if (mutation && !mutation.conflict) files.set(mutation.path, mutation.after)
+    if (step.seed) files.set(normalizePath(step.seed.path), step.seed.content)
+    applyMutation(files, step.fs, step.fsDelta)
+    applyDeltaFiles(files, step.fsDelta)
   }
   return files
 }
@@ -104,7 +173,7 @@ export function stepFraction(step: ReplayStep, timeMs: number): number {
 }
 
 export function isFileChange(step: ReplayStep): boolean {
-  return step.fs !== null
+  return (step.fsDelta?.files.length ?? 0) > 0 || step.fs !== null
 }
 
 export function fileChangeIndices(steps: ReplayStep[], path: string | null): number[] {
@@ -112,7 +181,9 @@ export function fileChangeIndices(steps: ReplayStep[], path: string | null): num
   const target = normalizePath(path)
   const indices: number[] = []
   steps.forEach((step, index) => {
-    if (step.fs && normalizePath(step.fs.path) === target) indices.push(index)
+    const deltaHit = deltaHasPath(step.fsDelta, target)
+    const fsHit = step.fs !== null && normalizePath(step.fs.path) === target
+    if (deltaHit || fsHit) indices.push(index)
   })
   return indices
 }

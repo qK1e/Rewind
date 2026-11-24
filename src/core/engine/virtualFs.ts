@@ -55,6 +55,14 @@ export class VirtualFs {
     return new Map(this.files)
   }
 
+  reconstruct(path: string, content: string): void {
+    this.files.set(normalizePath(path), content)
+  }
+
+  forget(path: string): void {
+    this.files.delete(normalizePath(path))
+  }
+
   list(): string[] {
     return [...this.files.keys()].sort()
   }

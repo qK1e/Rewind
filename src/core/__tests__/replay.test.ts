@@ -12,6 +12,8 @@ import {
 } from '../engine/replay'
 import { DEFAULT_TIMING } from '../engine/timing'
 import { createDemoSession } from '../demo/demoSession'
+import { parseClaudeTranscript } from '../adapters/claude'
+import { parseSessionText } from '../adapters/generic'
 import { SESSION_FORMAT_VERSION, type Session, type SessionEvent } from '../model'
 
 function sessionOf(events: SessionEvent[]): Session {
@@ -107,6 +109,192 @@ describe('buildReplay', () => {
     expect(replay.totalMs).toBeGreaterThan(0)
     expect(activeStepIndex(replay.steps, 0)).toBe(0)
     expect(activeStepIndex(replay.steps, replay.totalMs)).toBe(replay.steps.length - 1)
+  })
+})
+
+describe('fs deltas', () => {
+  function deltaSession(): Session {
+    const session = sessionOf([
+      {
+        kind: 'tool',
+        id: 'e1',
+        ts: 0,
+        callId: 'c1',
+        tool: { name: 'bash', command: 'touch src/a.ts' },
+        status: 'completed',
+      },
+      {
+        kind: 'tool',
+        id: 'e2',
+        ts: 1,
+        callId: 'c2',
+        tool: { name: 'bash', command: 'cp src/a.ts src/b.ts' },
+        status: 'completed',
+      },
+      {
+        kind: 'tool',
+        id: 'e3',
+        ts: 2,
+        callId: 'c3',
+        tool: { name: 'bash', command: 'rm src/b.ts' },
+        status: 'completed',
+      },
+    ])
+    session.fsDeltas = [
+      {
+        eventId: 'e1',
+        files: [{ path: 'src/a.ts', kind: 'create', before: null, after: 'one' }],
+      },
+      {
+        eventId: 'e2',
+        files: [
+          { path: 'src/a.ts', kind: 'modify', before: 'one', after: 'two' },
+          { path: 'src/b.ts', kind: 'create', before: null, after: 'two' },
+        ],
+      },
+      {
+        eventId: 'e3',
+        files: [{ path: 'src/b.ts', kind: 'delete', before: 'two', after: null }],
+      },
+    ]
+    return session
+  }
+
+  it('applies create, modify and delete deltas at step boundaries', () => {
+    const replay = buildReplay(deltaSession(), DEFAULT_TIMING)
+    expect(filesAt(replay, 0).size).toBe(0)
+    expect(filesAt(replay, 1).get('src/a.ts')).toBe('one')
+    expect(filesAt(replay, 2).get('src/a.ts')).toBe('two')
+    expect(filesAt(replay, 2).get('src/b.ts')).toBe('two')
+    expect(filesAt(replay, 3).has('src/b.ts')).toBe(false)
+    expect(replay.finalFiles.get('src/a.ts')).toBe('two')
+    expect(replay.finalFiles.has('src/b.ts')).toBe(false)
+  })
+
+  it('prefers a reconstructed delta over a conflicting tool mutation', () => {
+    const session = sessionOf([
+      {
+        kind: 'tool',
+        id: 'e1',
+        ts: 0,
+        callId: 'c1',
+        tool: {
+          name: 'edit_file',
+          path: 'src/pre-existing.ts',
+          oldString: 'missing',
+          newString: 'new',
+          replaceAll: false,
+        },
+        status: 'completed',
+      },
+    ])
+    session.fsDeltas = [
+      {
+        eventId: 'e1',
+        files: [
+          {
+            path: 'src/pre-existing.ts',
+            kind: 'modify',
+            before: 'old',
+            after: 'new',
+          },
+        ],
+      },
+    ]
+
+    const replay = buildReplay(session, DEFAULT_TIMING)
+    expect(replay.steps[0].conflict).toBe(false)
+    expect(replay.steps[0].fsDelta?.files).toHaveLength(1)
+    expect(filesAt(replay, 1).get('src/pre-existing.ts')).toBe('new')
+  })
+
+  it('seeds VirtualFs from a delta so later fallback edits apply', () => {
+    const session = sessionOf([
+      {
+        kind: 'tool',
+        id: 'e1',
+        ts: 0,
+        callId: 'c1',
+        tool: {
+          name: 'edit_file',
+          path: 'src/pre.ts',
+          oldString: 'missing',
+          newString: 'new',
+          replaceAll: false,
+        },
+        status: 'completed',
+      },
+      {
+        kind: 'tool',
+        id: 'e2',
+        ts: 1,
+        callId: 'c2',
+        tool: {
+          name: 'edit_file',
+          path: 'src/pre.ts',
+          oldString: 'new',
+          newString: 'newer',
+          replaceAll: false,
+        },
+        status: 'completed',
+      },
+    ])
+    session.fsDeltas = [
+      {
+        eventId: 'e1',
+        files: [{ path: 'src/pre.ts', kind: 'modify', before: 'old', after: 'new' }],
+      },
+    ]
+
+    const replay = buildReplay(session, DEFAULT_TIMING)
+    expect(replay.steps.map((step) => step.conflict)).toEqual([false, false])
+    expect(replay.finalFiles.get('src/pre.ts')).toBe('newer')
+  })
+
+  it('treats non-empty deltas as file changes, including deletes', () => {
+    const session = sessionOf([
+      {
+        kind: 'tool',
+        id: 'e1',
+        ts: 0,
+        callId: 'c1',
+        tool: { name: 'bash', command: 'touch src/a.ts' },
+        status: 'completed',
+      },
+      {
+        kind: 'tool',
+        id: 'e2',
+        ts: 1,
+        callId: 'c2',
+        tool: { name: 'bash', command: 'echo hi' },
+        status: 'completed',
+      },
+      {
+        kind: 'tool',
+        id: 'e3',
+        ts: 2,
+        callId: 'c3',
+        tool: { name: 'bash', command: 'rm src/a.ts' },
+        status: 'completed',
+      },
+    ])
+    session.fsDeltas = [
+      {
+        eventId: 'e1',
+        files: [{ path: 'src/a.ts', kind: 'create', before: null, after: 'one' }],
+      },
+      { eventId: 'e2', files: [] },
+      {
+        eventId: 'e3',
+        files: [{ path: 'src/a.ts', kind: 'delete', before: 'one', after: null }],
+      },
+    ]
+
+    const replay = buildReplay(session, DEFAULT_TIMING)
+    expect(replay.steps.map(isFileChange)).toEqual([true, false, true])
+    expect(sessionChangeIndices(replay.steps)).toEqual([0, 2])
+    expect(fileChangeIndices(replay.steps, 'src/a.ts')).toEqual([0, 2])
+    expect(fileChangeIndices(replay.steps, 'src/other.ts')).toEqual([])
   })
 })
 
@@ -235,6 +423,53 @@ describe('read seeding', () => {
     expect(replay.steps[1].conflict).toBe(false)
     expect(filesAt(replay, 1).get('src/existing.ts')).toBe('const a = 1\n')
     expect(filesAt(replay, 2).get('src/existing.ts')).toBe('const a = 2\n')
+  })
+})
+
+describe('fallback without reconstruction', () => {
+  it('replays universal JSON sessions through VirtualFs', () => {
+    const session = parseSessionText(
+      JSON.stringify({
+        id: 'generic',
+        events: [
+          {
+            kind: 'tool',
+            id: 'e1',
+            ts: 1,
+            tool: { name: 'write_file', path: 'src/g.ts', content: 'generic' },
+            status: 'completed',
+          },
+        ],
+      }),
+    )
+
+    expect(session.fsDeltas).toBeUndefined()
+    expect(buildReplay(session, DEFAULT_TIMING).finalFiles.get('src/g.ts')).toBe('generic')
+  })
+
+  it('replays Claude Code sessions through VirtualFs', () => {
+    const line = JSON.stringify({
+      sessionId: 'claude',
+      cwd: 'C:/work',
+      type: 'assistant',
+      uuid: 'a1',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'tool-1',
+            name: 'write',
+            input: { filePath: 'src/c.ts', content: 'claude' },
+          },
+        ],
+      },
+    })
+    const session = parseClaudeTranscript(line)
+
+    expect(session.fsDeltas).toBeUndefined()
+    expect(buildReplay(session, DEFAULT_TIMING).finalFiles.get('src/c.ts')).toBe('claude')
   })
 })
 

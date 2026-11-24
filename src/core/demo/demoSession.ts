@@ -48,6 +48,26 @@ describe('Counter', () => {
 })
 `
 
+const counterFinal = counterAfter.replace(
+  '    <button onClick={() => setCount((value) => value + step)}>',
+  `    <button
+      aria-label="increment counter"
+      onClick={() => setCount((value) => value + step)}
+    >`,
+)
+
+const coverageReport = `Counter.tsx | 100% statements
+Counter.test.tsx | 100% statements
+`
+
+const coverageJson = `{"total":{"statements":{"pct":100}}}`
+
+export function createLegacyDemoSession(): Session {
+  const session = createDemoSession()
+  delete session.fsDeltas
+  return session
+}
+
 export function createDemoSession(): Session {
   return {
     version: SESSION_FORMAT_VERSION,
@@ -140,6 +160,16 @@ export function Counter({ step = 1 }: CounterProps) {
         durationMs: 1240,
       },
       {
+        kind: 'tool',
+        id: 'demo-6b',
+        ts: at(19),
+        callId: 'call-bash-2',
+        tool: { name: 'bash', command: 'rm src/coverage.txt src/coverage.json' },
+        status: 'completed',
+        output: 'removed generated coverage files',
+        durationMs: 180,
+      },
+      {
         kind: 'user_message',
         id: 'demo-7',
         ts: at(22),
@@ -166,6 +196,86 @@ export function Counter({ step = 1 }: CounterProps) {
         id: 'demo-9',
         ts: at(28),
         text: `Финальный компонент:\n\n\`\`\`tsx\n${counterAfter}\`\`\`\n\nИзменения применены, тесты проходят.`,
+      },
+    ],
+    fsDeltas: [
+      {
+        eventId: 'demo-3',
+        files: [
+          {
+            path: 'src/Counter.tsx',
+            kind: 'create',
+            before: null,
+            after: counterBefore,
+          },
+        ],
+      },
+      {
+        eventId: 'demo-4',
+        files: [
+          {
+            path: 'src/Counter.tsx',
+            kind: 'modify',
+            before: counterBefore,
+            after: counterAfter,
+          },
+        ],
+      },
+      {
+        eventId: 'demo-4b',
+        files: [
+          {
+            path: 'src/Counter.test.tsx',
+            kind: 'create',
+            before: null,
+            after: testFile,
+          },
+        ],
+      },
+      {
+        eventId: 'demo-6',
+        files: [
+          {
+            path: 'src/coverage.txt',
+            kind: 'create',
+            before: null,
+            after: coverageReport,
+          },
+          {
+            path: 'src/coverage.json',
+            kind: 'create',
+            before: null,
+            after: coverageJson,
+          },
+        ],
+      },
+      {
+        eventId: 'demo-6b',
+        files: [
+          {
+            path: 'src/coverage.txt',
+            kind: 'delete',
+            before: coverageReport,
+            after: null,
+          },
+          {
+            path: 'src/coverage.json',
+            kind: 'delete',
+            before: coverageJson,
+            after: null,
+          },
+        ],
+      },
+      {
+        eventId: 'demo-8',
+        files: [
+          {
+            path: 'src/Counter.tsx',
+            kind: 'modify',
+            before: counterAfter,
+            after: counterFinal,
+          },
+        ],
       },
     ],
   }

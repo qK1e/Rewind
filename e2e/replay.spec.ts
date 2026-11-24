@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { createDemoSession } from '../src/core/demo/demoSession'
+import { createDemoSession, createLegacyDemoSession } from '../src/core/demo/demoSession'
 import { buildReplay } from '../src/core/engine/replay'
 
 const demoReplay = buildReplay(createDemoSession())
+const legacyReplay = buildReplay(createLegacyDemoSession())
 
 const firstWriteIndex = demoReplay.steps.findIndex(
   (step) =>
@@ -19,6 +20,13 @@ const ariaEditIndex = demoReplay.steps.findIndex((step) => step.event.id === 'de
 if (ariaEditIndex < 0) throw new Error('demo session is missing the aria-label edit step')
 const ariaEdit = demoReplay.steps[ariaEditIndex]
 const midAriaTypingTime = Math.round(ariaEdit.startMs + ariaEdit.durationMs * 0.6)
+
+const coverageCreateIndex = demoReplay.steps.findIndex((step) => step.event.id === 'demo-6')
+if (coverageCreateIndex < 0) throw new Error('demo session is missing the coverage step')
+const coverageCreate = demoReplay.steps[coverageCreateIndex]
+const midCoverageTime = Math.round(
+  coverageCreate.startMs + coverageCreate.durationMs * 0.25,
+)
 
 const reasoningIndex = demoReplay.steps.findIndex((step) => step.event.kind === 'reasoning')
 if (reasoningIndex < 0) throw new Error('demo session is missing the reasoning step')
@@ -68,13 +76,31 @@ test('replays the demo to its final state', async ({ page }) => {
   await expect(page.getByTestId('code-path')).toHaveText('src/Counter.tsx')
   await expect(page.locator('.cm-content')).toContainText('aria-label="increment counter"')
 
-  await expect(page.locator('.xterm-rows')).toContainText('Tests  2 passed', {
-    timeout: 15_000,
-  })
+  await expect(page.locator('.xterm-rows')).toContainText(
+    'removed generated coverage files',
+    {
+      timeout: 15_000,
+    },
+  )
 
   await fileItem(page, 'src/Counter.test.tsx').click()
   await expect(page.getByTestId('code-path')).toHaveText('src/Counter.test.tsx')
   await expect(page.locator('.cm-content')).toContainText("describe('Counter'")
+})
+
+test('replays a demo without reconstruction through tool replay', async ({ page }) => {
+  await page.goto('/?demo=legacy')
+  await expect(page.getByTestId('session-title')).toContainText('Demo', {
+    timeout: 20_000,
+  })
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+
+  await seek(page, legacyReplay.totalMs)
+  await fileItem(page, 'src/Counter.tsx').click()
+  await expect(page.getByTestId('code-path')).toHaveText('src/Counter.tsx')
+  await expect(page.locator('.cm-content')).toContainText('aria-label="increment counter"')
+  await expect(fileItem(page, 'src/coverage.txt')).toHaveCount(0)
 })
 
 test('types code progressively and honours playback speed', async ({ page }) => {
@@ -102,6 +128,20 @@ test('types code progressively and honours playback speed', async ({ page }) => 
   const after = await page.locator('.cm-content').innerText()
   expect(after.length).toBeGreaterThan(before.length)
   await expect(page.getByTestId('speed-4')).toHaveClass(/is-active/)
+})
+
+test('shows reconstructed bash changes without typing animation', async ({ page }) => {
+  await page.goto('/?demo=1')
+  await expect(page.getByTestId('session-title')).toContainText('Demo', {
+    timeout: 20_000,
+  })
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+
+  await seek(page, midCoverageTime)
+  await expect(page.getByTestId('code-path')).toHaveText('src/coverage.txt')
+  await expect(page.getByText('печатает…')).toHaveCount(0)
+  await expect(page.locator('.cm-content')).toContainText('100% statements')
 })
 
 test('highlights the active reasoning block', async ({ page }) => {

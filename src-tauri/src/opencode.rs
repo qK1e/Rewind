@@ -17,6 +17,7 @@ pub struct SessionSummary {
 #[derive(Serialize)]
 struct SessionDetail {
     id: String,
+    project_id: String,
     title: String,
     directory: String,
     time_created: i64,
@@ -129,16 +130,17 @@ pub fn opencode_load_session(session_id: String) -> Result<RawSession, String> {
 
     let session = connection
         .query_row(
-            "select id, title, directory, time_created, time_updated \
+            "select id, project_id, title, directory, time_created, time_updated \
              from session where id = ?1",
             [&session_id],
             |row| {
                 Ok(SessionDetail {
                     id: row.get(0)?,
-                    title: row.get(1)?,
-                    directory: row.get(2)?,
-                    time_created: row.get(3)?,
-                    time_updated: row.get(4)?,
+                    project_id: row.get(1)?,
+                    title: row.get(2)?,
+                    directory: row.get(3)?,
+                    time_created: row.get(4)?,
+                    time_updated: row.get(5)?,
                 })
             },
         )
@@ -227,6 +229,7 @@ mod tests {
             .execute_batch(
                 "create table session (
                     id text primary key,
+                    project_id text not null,
                     title text not null,
                     directory text not null,
                     time_created integer not null,
@@ -250,8 +253,8 @@ mod tests {
 
         connection
             .execute(
-                "insert into session values (?1, ?2, ?3, ?4, ?5)",
-                rusqlite::params!["s1", "Demo", "C:/work", 1, 10],
+                "insert into session values (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params!["s1", "project-1", "Demo", "C:/work", 1, 10],
             )
             .unwrap();
         connection
@@ -301,12 +304,14 @@ mod tests {
 
         let raw = opencode_load_session("s1".to_string()).unwrap();
         assert_eq!(raw.session.directory, "C:/work");
+        assert_eq!(raw.session.project_id, "project-1");
         assert_eq!(raw.messages.len(), 2);
         assert_eq!(raw.parts.len(), 2);
         assert_eq!(raw.parts[1].data["tool"], "write");
         assert_eq!(raw.parts[1].data["state"]["input"]["content"], "x");
 
         let payload = serde_json::to_value(&raw).unwrap();
+        assert_eq!(payload["session"]["project_id"], "project-1");
         assert!(payload["session"].get("time_created").is_some());
         assert!(payload["messages"][0].get("time_created").is_some());
         assert!(payload["parts"][0].get("message_id").is_some());

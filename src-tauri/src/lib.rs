@@ -1,4 +1,5 @@
 mod opencode;
+mod snapshot;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -9,6 +10,8 @@ pub fn run() {
             opencode::opencode_list_sessions,
             opencode::opencode_load_session,
             opencode::load_text_session,
+            snapshot::opencode_snapshot_delta,
+            snapshot::opencode_snapshot_tree,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

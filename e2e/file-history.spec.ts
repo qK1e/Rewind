@@ -24,14 +24,28 @@ const testWriteIndex = demoReplay.steps.findIndex(
     step.event.tool.name === 'write_file' &&
     step.event.tool.path === 'src/Counter.test.tsx',
 )
+const coverageCreateIndex = demoReplay.steps.findIndex((step) => step.event.id === 'demo-6')
+const coverageDeleteIndex = demoReplay.steps.findIndex((step) => step.event.id === 'demo-6b')
 
-if (firstWriteIndex < 0 || firstEditIndex < 0 || testWriteIndex < 0) {
+if (
+  firstWriteIndex < 0 ||
+  firstEditIndex < 0 ||
+  testWriteIndex < 0 ||
+  coverageCreateIndex < 0 ||
+  coverageDeleteIndex < 0
+) {
   throw new Error('demo session is missing expected file changes')
 }
 
 const firstWrite = demoReplay.steps[firstWriteIndex]
 const firstEdit = demoReplay.steps[firstEditIndex]
 const testWrite = demoReplay.steps[testWriteIndex]
+const coverageCreate = demoReplay.steps[coverageCreateIndex]
+const coverageDelete = demoReplay.steps[coverageDeleteIndex]
+
+function fileItem(page: Page, path: string) {
+  return page.locator(`[data-testid="file-item"][data-path="${path}"]`)
+}
 
 function sessionPosition(index: number): string {
   return `${sessionChanges.indexOf(index) + 1}/${sessionChanges.length}`
@@ -76,6 +90,24 @@ test('switches between after, diff and before states of a change', async ({ page
   await expect(page.locator('.cm-content')).toContainText('interface CounterProps')
 })
 
+test('shows reconstructed bash changes and removes deleted files', async ({ page }) => {
+  await loadDemoPaused(page)
+
+  await seek(page, coverageCreate.startMs)
+  await expect(page.getByTestId('code-path')).toHaveText('src/coverage.txt')
+  await expect(fileItem(page, 'src/coverage.txt')).toHaveCount(1)
+  await expect(fileItem(page, 'src/coverage.json')).toHaveCount(1)
+  await expect(page.locator('.cm-content')).toContainText('100% statements')
+  await expect(page.getByText('печатает…')).toHaveCount(0)
+
+  await seek(page, coverageDelete.startMs)
+  await expect(page.getByTestId('code-path')).toHaveText('src/coverage.txt')
+  await expect(fileItem(page, 'src/coverage.txt')).toHaveCount(0)
+  await expect(fileItem(page, 'src/coverage.json')).toHaveCount(0)
+  await page.getByTestId('view-diff').click()
+  await expect(page.getByTestId('diff-view')).toContainText('-Counter.tsx | 100% statements')
+})
+
 test('navigates between file and session changes', async ({ page }) => {
   await loadDemoPaused(page)
   await seek(page, firstEdit.startMs)
@@ -108,7 +140,9 @@ test('navigates between file and session changes', async ({ page }) => {
   await page.getByTestId('session-change-next').click()
   await page.getByTestId('session-change-next').click()
   await expect(page.getByTestId('time-current')).toHaveText(formatTime(testWrite.startMs))
-  await expect(page.getByTestId('session-change-position')).toHaveText('3/4')
+  await expect(page.getByTestId('session-change-position')).toHaveText(
+    sessionPosition(testWriteIndex),
+  )
   await expect(page.getByTestId('code-path')).toHaveText('src/Counter.test.tsx')
   await expect(page.locator('.cm-content')).toContainText("describe('Counter'")
 })

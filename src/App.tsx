@@ -13,6 +13,9 @@ import { TransportBar } from './components/TransportBar'
 import {
   activeStepIndex,
   adjacentStepIndex,
+  applyFsDelta,
+  deltaFileForPath,
+  deltaPaths,
   fileChangeIndices,
   filesAt,
   findChangeIndex,
@@ -28,6 +31,7 @@ import {
   isTauriRuntime,
   listOpencodeSessions,
   loadDemoSession,
+  loadLegacyDemoSession,
   loadOpencodeSession,
   loadSessionFromPath,
   pickSessionFile,
@@ -101,10 +105,11 @@ function App() {
 
   useEffect(() => {
     if (demoRequested.current) return
-    if (!new URLSearchParams(window.location.search).has('demo')) return
+    const demo = new URLSearchParams(window.location.search).get('demo')
+    if (demo === null) return
     demoRequested.current = true
     queueMicrotask(() => {
-      void load(loadDemoSession)
+      void load(demo === 'legacy' ? loadLegacyDemoSession : loadDemoSession)
     })
   }, [load])
 
@@ -135,11 +140,15 @@ function App() {
     if (activeStep?.seed) {
       base.set(activeStep.seed.path, activeStep.seed.content)
     }
+    if (activeStep?.fsDelta) {
+      applyFsDelta(base, activeStep.fsDelta)
+    }
     if (activeStep?.fs) {
+      const delta = deltaFileForPath(activeStep.fsDelta, activeStep.fs.path)
+      const before = delta ? (delta.before ?? '') : activeStep.fs.before
+      const after = delta ? (delta.after ?? '') : activeStep.fs.after
       const settled = fraction >= 1 || (!player.playing && fraction === 0)
-      const content = settled
-        ? activeStep.fs.after
-        : typedContent(activeStep.fs.before, activeStep.fs.after, fraction)
+      const content = settled ? after : typedContent(before, after, fraction)
       base.set(activeStep.fs.path, content)
     }
     return base
@@ -158,35 +167,70 @@ function App() {
   const isError = bashEvent?.kind === 'tool' ? (bashEvent.isError ?? false) : false
 
   const filePaths = [...files.keys()].sort()
-  const activeFile = activeStep?.fs?.path ?? activeStep?.seed?.path ?? null
+  const reconstructedPaths = deltaPaths(activeStep?.fsDelta ?? null)
+  const hasReconstruction = reconstructedPaths.length > 0
+  const fsPath = activeStep?.fs?.path ?? null
+  const deltaPath =
+    reconstructedPaths.find((path) => files.has(path)) ?? reconstructedPaths[0] ?? null
+  const fsInDelta = fsPath !== null && reconstructedPaths.includes(fsPath)
+  const activeFile =
+    fsPath && (!hasReconstruction || fsInDelta)
+      ? fsPath
+      : (deltaPath ?? activeStep?.seed?.path ?? null)
   const autoPath = activeFile
-  const manualPath = selection && selection.autoPath === autoPath ? selection.path : null
-  const conflict = Boolean(activeStep?.conflict)
+  const manualPath =
+    selection && selection.autoPath === autoPath && files.has(selection.path)
+      ? selection.path
+      : null
+  const conflict = Boolean(activeStep?.conflict && !hasReconstruction)
   const patch =
     activeStep?.event.kind === 'tool' && conflict ? (activeStep.event.patch ?? null) : null
+  const autoDelta = deltaFileForPath(activeStep?.fsDelta ?? null, autoPath)
+  const autoVisible = Boolean(
+    autoPath && (files.has(autoPath) || conflict || autoDelta?.kind === 'delete'),
+  )
   const displayPath =
-    manualPath && (files.has(manualPath) || conflict)
-      ? manualPath
-      : autoPath && (files.has(autoPath) || conflict)
-        ? autoPath
-        : (filePaths[0] ?? null)
+    manualPath ?? (autoVisible ? autoPath : (filePaths[0] ?? null))
+  const activeDelta = deltaFileForPath(activeStep?.fsDelta ?? null, displayPath)
   const typing = Boolean(
     activeStep?.fs && !conflict && fraction < 1 && (player.playing || fraction > 0),
   )
-  const activeChange = Boolean(activeStep?.fs && activeStep.fs.path === displayPath)
-  const beforeContent = activeChange && activeStep?.fs ? activeStep.fs.before : null
+  const activeChange = Boolean(
+    activeDelta || (activeStep?.fs && activeStep.fs.path === displayPath),
+  )
+  const beforeContent = activeChange
+    ? activeDelta
+      ? (activeDelta.before ?? '')
+      : activeStep?.fs
+        ? activeStep.fs.before
+        : null
+    : null
   const diffText = useMemo(() => {
-    if (!activeChange || !activeStep?.fs || !displayPath) return null
-    if (activeStep.conflict) return patch
+    if (!activeChange || !displayPath) return null
+    if (activeDelta) {
+      if (activeDelta.binary) return null
+      return buildUnifiedDiff(
+        displayPath,
+        activeDelta.before ?? '',
+        activeDelta.after ?? '',
+      )
+    }
+    if (activeStep?.conflict) return patch
+    if (!activeStep?.fs) return null
     return buildUnifiedDiff(displayPath, activeStep.fs.before, activeStep.fs.after)
-  }, [activeChange, activeStep, displayPath, patch])
+  }, [activeChange, activeDelta, activeStep, displayPath, patch])
   const diff = diffText !== null ? unifiedDiffStats(diffText) : null
   const changedLines = useMemo(() => {
+    if (!activeChange || !displayPath) return NO_CHANGED_LINES
+    if (activeDelta) {
+      if (activeDelta.binary || activeDelta.kind === 'delete') return NO_CHANGED_LINES
+      return changedLineNumbers(files.get(displayPath) ?? '', activeDelta.before ?? '')
+    }
     if (!activeStep?.fs || activeStep.conflict || activeStep.fs.path !== displayPath) {
       return NO_CHANGED_LINES
     }
     return changedLineNumbers(files.get(displayPath) ?? '', activeStep.fs.before)
-  }, [activeStep, displayPath, files])
+  }, [activeChange, activeDelta, activeStep, displayPath, files])
 
   const fileChanges = useMemo(
     () => (replay ? fileChangeIndices(replay.steps, displayPath) : []),

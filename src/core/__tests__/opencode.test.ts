@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { parseOpencodeSession, type OpencodeRawSession } from '../adapters/opencode'
+import {
+  buildOpencodeSnapshotPlan,
+  parseOpencodeSession,
+  resolveSessionPath,
+  type OpencodeRawSession,
+} from '../adapters/opencode'
 
 function raw(): OpencodeRawSession {
   return {
@@ -146,6 +151,70 @@ function rawWithPatch(): OpencodeRawSession {
   }
 }
 
+function rawWithSnapshots(): OpencodeRawSession {
+  return {
+    session: {
+      id: 'session-3',
+      project_id: 'project-1',
+      title: 'Snapshots',
+      directory: 'C:/work/project',
+      time_created: 1,
+      time_updated: 12,
+    },
+    messages: [
+      { id: 'm1', time_created: 1, data: { role: 'assistant' } },
+      { id: 'm2', time_created: 10, data: { role: 'assistant' } },
+    ],
+    parts: [
+      { id: 'p0', message_id: 'm1', time_created: 1, data: { type: 'step-start', snapshot: 'tree-a' } },
+      {
+        id: 'p1',
+        message_id: 'm1',
+        time_created: 2,
+        data: {
+          type: 'tool',
+          tool: 'write',
+          callID: 'c1',
+          state: {
+            status: 'completed',
+            input: { filePath: 'src/a.ts', content: 'one' },
+            time: { start: 2, end: 3 },
+          },
+        },
+      },
+      {
+        id: 'p2',
+        message_id: 'm1',
+        time_created: 3,
+        data: {
+          type: 'tool',
+          tool: 'edit',
+          callID: 'c2',
+          state: {
+            status: 'completed',
+            input: { filePath: 'src/a.ts', oldString: 'one', newString: 'two' },
+            time: { start: 3, end: 4 },
+          },
+        },
+      },
+      {
+        id: 'p3',
+        message_id: 'm1',
+        time_created: 4,
+        data: {
+          type: 'patch',
+          hash: 'tree-b',
+          files: ['C:/work/project/src/a.ts'],
+        },
+      },
+      { id: 'p4', message_id: 'm1', time_created: 5, data: { type: 'step-finish', snapshot: 'tree-b' } },
+      { id: 'p5', message_id: 'm2', time_created: 10, data: { type: 'step-start', snapshot: 'tree-b' } },
+      { id: 'p6', message_id: 'm2', time_created: 11, data: { type: 'text', text: 'done' } },
+      { id: 'p7', message_id: 'm2', time_created: 12, data: { type: 'step-finish', snapshot: 'tree-c' } },
+    ],
+  }
+}
+
 describe('parseOpencodeSession', () => {
   it('maps messages, reasoning and tools into normalized events', () => {
     const session = parseOpencodeSession(raw())
@@ -163,7 +232,10 @@ describe('parseOpencodeSession', () => {
     const write = session.events[2]
     expect(write.kind).toBe('tool')
     if (write.kind === 'tool') {
-      expect(write.tool).toMatchObject({ name: 'write_file', path: 'src/a.ts' })
+      expect(write.tool).toMatchObject({
+        name: 'write_file',
+        path: 'C:/work/project/src/a.ts',
+      })
       expect(write.status).toBe('completed')
       expect(write.durationMs).toBe(5)
     }
@@ -173,7 +245,7 @@ describe('parseOpencodeSession', () => {
     if (read.kind === 'tool') {
       expect(read.tool).toMatchObject({
         name: 'read_file',
-        path: 'src/existing.ts',
+        path: 'C:/work/project/src/existing.ts',
         content: 'export const existing = 1',
       })
       expect(read.output).toBeUndefined()
@@ -182,7 +254,10 @@ describe('parseOpencodeSession', () => {
     const partialRead = session.events[4]
     expect(partialRead.kind).toBe('tool')
     if (partialRead.kind === 'tool') {
-      expect(partialRead.tool).toMatchObject({ name: 'read_file', path: 'src/big.ts' })
+      expect(partialRead.tool).toMatchObject({
+        name: 'read_file',
+        path: 'C:/work/project/src/big.ts',
+      })
       expect(partialRead.tool.name === 'read_file' && partialRead.tool.content).toBeUndefined()
     }
 
@@ -202,5 +277,58 @@ describe('parseOpencodeSession', () => {
       expect(edit.patch).toContain('-const a = 1')
       expect(edit.patch).toContain('+const a = 2')
     }
+  })
+
+  it('does not expose step-start, step-finish or patch parts as events', () => {
+    const session = parseOpencodeSession(rawWithSnapshots())
+    expect(session.events.map((event) => event.kind)).toEqual([
+      'tool',
+      'tool',
+      'assistant_message',
+    ])
+  })
+})
+
+describe('buildOpencodeSnapshotPlan', () => {
+  it('anchors a multi-tool step delta to its last tool event', () => {
+    const plan = buildOpencodeSnapshotPlan(rawWithSnapshots())
+    expect(plan).not.toBeNull()
+    expect(plan?.projectId).toBe('project-1')
+    expect(plan?.worktree).toBe('C:/work/project')
+    expect(plan?.steps).toHaveLength(2)
+    expect(plan?.steps[0]).toMatchObject({
+      eventId: 'p2',
+      beforeTree: 'tree-a',
+      afterTree: 'tree-b',
+      files: ['C:/work/project/src/a.ts'],
+    })
+  })
+
+  it('anchors a step without tools to its last visible event', () => {
+    const plan = buildOpencodeSnapshotPlan(rawWithSnapshots())
+    expect(plan?.steps[1]).toMatchObject({
+      eventId: 'p6',
+      beforeTree: 'tree-b',
+      afterTree: 'tree-c',
+    })
+  })
+
+  it('returns null when the session has no project or directory', () => {
+    const raw = rawWithSnapshots()
+    raw.session.project_id = undefined
+    expect(buildOpencodeSnapshotPlan(raw)).toBeNull()
+  })
+})
+
+describe('resolveSessionPath', () => {
+  it('resolves relative tool paths against the session directory', () => {
+    expect(resolveSessionPath('src\\a.ts', 'C:/work/project')).toBe(
+      'C:/work/project/src/a.ts',
+    )
+  })
+
+  it('keeps absolute paths and paths without a directory', () => {
+    expect(resolveSessionPath('D:/other/a.ts', 'C:/work/project')).toBe('D:/other/a.ts')
+    expect(resolveSessionPath('src/a.ts')).toBe('src/a.ts')
   })
 })

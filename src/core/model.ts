@@ -11,9 +11,25 @@ export interface SessionMeta {
   updatedAt?: number
 }
 
+export type FileDeltaKind = 'create' | 'modify' | 'delete'
+
+export interface FileDelta {
+  path: string
+  kind: FileDeltaKind
+  before: string | null
+  after: string | null
+  binary?: boolean
+}
+
+export interface FsDelta {
+  eventId: string
+  files: FileDelta[]
+}
+
 export interface Session extends SessionMeta {
   version: typeof SESSION_FORMAT_VERSION
   events: SessionEvent[]
+  fsDeltas?: FsDelta[]
 }
 
 interface EventBase {

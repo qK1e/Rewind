@@ -123,7 +123,7 @@ test('ignores playback shortcuts in the timeline and editor', async ({ page }) =
 
   await page.keyboard.press('ArrowRight')
   await expect(page.getByTestId('step-position')).toHaveText(`1/${steps.length}`)
-  await expect(page.getByTestId('scrubber')).toHaveValue('10')
+  await expect(page.getByTestId('scrubber')).toHaveValue('1')
 
   const writeIndex = steps.findIndex(
     (step) => step.event.kind === 'tool' && step.event.tool.name === 'write_file',
