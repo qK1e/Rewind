@@ -11,9 +11,17 @@ interface CodeViewerProps {
   typing: boolean
   conflict: boolean
   diff: DiffStats | null
+  changedLines: readonly number[]
 }
 
-export function CodeViewer({ files, path, typing, conflict, diff }: CodeViewerProps) {
+export function CodeViewer({
+  files,
+  path,
+  typing,
+  conflict,
+  diff,
+  changedLines,
+}: CodeViewerProps) {
   const content = path ? (files.get(path) ?? '') : ''
   const lineCount = content.length === 0 ? 0 : content.split('\n').length
 
@@ -39,7 +47,12 @@ export function CodeViewer({ files, path, typing, conflict, diff }: CodeViewerPr
               </div>
             }
           >
-            <CodeEditor content={content} path={path} typing={typing} />
+            <CodeEditor
+              content={content}
+              path={path}
+              typing={typing}
+              changedLines={changedLines}
+            />
           </Suspense>
         </div>
       ) : (

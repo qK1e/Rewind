@@ -1,7 +1,13 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { basicSetup } from 'codemirror'
-import { Compartment, EditorState, type Extension } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import {
+  Compartment,
+  EditorState,
+  StateEffect,
+  StateField,
+  type Extension,
+} from '@codemirror/state'
+import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 import { css as cssLanguage } from '@codemirror/lang-css'
@@ -12,6 +18,25 @@ import { markdown as markdownLanguage } from '@codemirror/lang-markdown'
 import { textPatch } from '../core/engine/typing'
 
 const languageCompartment = new Compartment()
+
+const setChangedLines = StateEffect.define<readonly number[]>()
+
+const changedLinesField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    let next = decorations.map(transaction.changes)
+    for (const effect of transaction.effects) {
+      if (!effect.is(setChangedLines)) continue
+      const doc = transaction.state.doc
+      const ranges = effect.value
+        .filter((line) => line >= 1 && line <= doc.lines)
+        .map((line) => Decoration.line({ class: 'cm-changed-line' }).range(doc.line(line).from))
+      next = Decoration.set(ranges, true)
+    }
+    return next
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
 
 const editorTheme = EditorView.theme(
   {
@@ -86,9 +111,10 @@ interface CodeEditorProps {
   content: string
   path: string | null
   typing: boolean
+  changedLines: readonly number[]
 }
 
-export function CodeEditor({ content, path, typing }: CodeEditorProps) {
+export function CodeEditor({ content, path, typing, changedLines }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const latest = useRef({ content, path })
@@ -111,6 +137,7 @@ export function CodeEditor({ content, path, typing }: CodeEditorProps) {
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           languageCompartment.of(languageFor(latest.current.path)),
+          changedLinesField,
         ],
       }),
       parent: host,
@@ -147,6 +174,12 @@ export function CodeEditor({ content, path, typing }: CodeEditorProps) {
     if (!view) return
     view.dispatch({ effects: languageCompartment.reconfigure(languageFor(path)) })
   }, [path])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({ effects: setChangedLines.of(changedLines) })
+  }, [changedLines])
 
   return <div className="cm-host" ref={hostRef} />
 }

@@ -77,6 +77,7 @@ test('types code progressively and honours playback speed', async ({ page }) => 
   await seek(page, midTypingTime)
   await expect(page.getByTestId('code-path')).toHaveText('src/Counter.tsx')
   await expect(page.getByText('печатает…')).toBeVisible()
+  await expect(page.locator('.cm-changed-line').first()).toBeVisible()
 
   const before = await page.locator('.cm-content').innerText()
 

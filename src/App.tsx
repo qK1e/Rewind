@@ -13,7 +13,7 @@ import {
 } from './core/engine/replay'
 import { typedContent } from './core/engine/typing'
 import type { Session, SessionMeta } from './core/model'
-import { diffLineStats } from './lib/diff'
+import { changedLineNumbers, diffLineStats } from './lib/diff'
 import {
   detectSource,
   isTauriRuntime,
@@ -28,6 +28,8 @@ import { usePlayer } from './hooks/usePlayer'
 const TerminalPanel = lazy(() =>
   import('./components/TerminalPanel').then((module) => ({ default: module.TerminalPanel })),
 )
+
+const NO_CHANGED_LINES: number[] = []
 
 function findLastBashIndex(replay: Replay | null, activeIndex: number): number {
   if (!replay) return -1
@@ -139,6 +141,12 @@ function App() {
     activeStep?.fs && !activeStep.conflict
       ? diffLineStats(activeStep.fs.before, activeStep.fs.after)
       : null
+  const changedLines = useMemo(() => {
+    if (!activeStep?.fs || activeStep.conflict || activeStep.fs.path !== displayPath) {
+      return NO_CHANGED_LINES
+    }
+    return changedLineNumbers(files.get(displayPath) ?? '', activeStep.fs.before)
+  }, [activeStep, displayPath, files])
 
   return (
     <div className="app">
@@ -196,6 +204,7 @@ function App() {
             typing={typing && activeStep?.fs?.path === displayPath}
             conflict={Boolean(activeStep?.conflict)}
             diff={diff}
+            changedLines={changedLines}
           />
           <Suspense fallback={<div className="terminal" />}>
             <TerminalPanel

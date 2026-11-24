@@ -483,6 +483,11 @@
   overflow: auto;
 }
 
+.cm-host .cm-changed-line {
+  background: rgba(63, 185, 80, 0.12);
+  box-shadow: inset 2px 0 0 rgba(63, 185, 80, 0.75);
+}
+
 .code-empty {
   flex: 1;
   display: flex;
