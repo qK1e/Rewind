@@ -30,6 +30,39 @@ export function changedLineNumbers(content: string, before: string): number[] {
   return lines
 }
 
+export type UnifiedDiffLineKind = 'add' | 'del' | 'hunk' | 'meta' | 'context'
+
+export interface UnifiedDiffLine {
+  kind: UnifiedDiffLineKind
+  text: string
+}
+
+function classifyDiffLine(line: string): UnifiedDiffLineKind {
+  if (line.startsWith('@@')) return 'hunk'
+  if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('Index: ')) return 'meta'
+  if (line.startsWith('diff ') || line.startsWith('===')) return 'meta'
+  if (line.startsWith('+')) return 'add'
+  if (line.startsWith('-')) return 'del'
+  return 'context'
+}
+
+export function parseUnifiedDiff(patch: string): UnifiedDiffLine[] {
+  const normalized = patch.replace(/\r\n/g, '\n')
+  const lines = normalized.length === 0 ? [] : normalized.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  return lines.map((text) => ({ kind: classifyDiffLine(text), text }))
+}
+
+export function unifiedDiffStats(patch: string): DiffStats {
+  let added = 0
+  let removed = 0
+  for (const line of parseUnifiedDiff(patch)) {
+    if (line.kind === 'add') added += 1
+    else if (line.kind === 'del') removed += 1
+  }
+  return { added, removed }
+}
+
 export function diffLineStats(before: string, after: string): DiffStats {
   const left = before.length === 0 ? [] : before.split('\n')
   const right = after.length === 0 ? [] : after.split('\n')

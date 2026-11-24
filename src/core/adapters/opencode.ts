@@ -47,13 +47,14 @@ function readToolEvent(part: OpencodeRawPart): SessionEvent | null {
   const state = isRecord(data.state) ? data.state : {}
   const toolName = asString(data.tool, 'unknown')
   const time = isRecord(state.time) ? state.time : {}
+  const metadata = isRecord(state.metadata) ? state.metadata : {}
+  const filediff = isRecord(metadata.filediff) ? metadata.filediff : {}
   const start = asNumber(time.start, part.time_created)
   const end = asNumber(time.end, start)
   const status = toolStatus(state.status)
 
   let tool = mapTool(toolName, state.input)
   if (tool.name === 'read_file') {
-    const metadata = isRecord(state.metadata) ? state.metadata : {}
     const display = isRecord(metadata.display) ? metadata.display : {}
     const text = asOptionalString(display.text)
     const lineStart = asNumber(display.lineStart, 1)
@@ -76,6 +77,7 @@ function readToolEvent(part: OpencodeRawPart): SessionEvent | null {
     tool,
     status,
     output: tool.name === 'read_file' ? undefined : asOptionalString(state.output),
+    patch: asOptionalString(filediff.patch),
     isError: status === 'error',
     durationMs: Math.max(0, end - start),
   }

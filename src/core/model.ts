@@ -39,6 +39,7 @@ export interface ToolEvent extends EventBase {
   tool: ToolCall
   status: ToolStatus
   output?: string
+  patch?: string
   isError?: boolean
   durationMs?: number
 }

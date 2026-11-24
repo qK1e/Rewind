@@ -13,7 +13,7 @@ import {
 } from './core/engine/replay'
 import { typedContent } from './core/engine/typing'
 import type { Session, SessionMeta } from './core/model'
-import { changedLineNumbers, diffLineStats } from './lib/diff'
+import { changedLineNumbers, diffLineStats, unifiedDiffStats } from './lib/diff'
 import {
   detectSource,
   isTauriRuntime,
@@ -130,17 +130,22 @@ function App() {
   const activeFile = activeStep?.fs?.path ?? activeStep?.seed?.path ?? null
   const autoPath = activeFile
   const manualPath = selection && selection.autoPath === autoPath ? selection.path : null
+  const conflict = Boolean(activeStep?.conflict)
+  const patch =
+    activeStep?.event.kind === 'tool' && conflict ? (activeStep.event.patch ?? null) : null
   const displayPath =
-    manualPath && files.has(manualPath)
+    manualPath && (files.has(manualPath) || conflict)
       ? manualPath
-      : autoPath && files.has(autoPath)
+      : autoPath && (files.has(autoPath) || conflict)
         ? autoPath
         : (filePaths[0] ?? null)
-  const typing = Boolean(activeStep?.fs && fraction < 1)
+  const typing = Boolean(activeStep?.fs && !conflict && fraction < 1)
   const diff =
-    activeStep?.fs && !activeStep.conflict
+    activeStep?.fs && !conflict
       ? diffLineStats(activeStep.fs.before, activeStep.fs.after)
-      : null
+      : patch
+        ? unifiedDiffStats(patch)
+        : null
   const changedLines = useMemo(() => {
     if (!activeStep?.fs || activeStep.conflict || activeStep.fs.path !== displayPath) {
       return NO_CHANGED_LINES
@@ -202,7 +207,8 @@ function App() {
             files={files}
             path={displayPath}
             typing={typing && activeStep?.fs?.path === displayPath}
-            conflict={Boolean(activeStep?.conflict)}
+            conflict={conflict}
+            patch={patch}
             diff={diff}
             changedLines={changedLines}
           />

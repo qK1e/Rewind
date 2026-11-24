@@ -109,6 +109,43 @@ function raw(): OpencodeRawSession {
   }
 }
 
+function rawWithPatch(): OpencodeRawSession {
+  return {
+    session: { id: 'session-2', title: 'Patch', directory: 'C:/work' },
+    messages: [{ id: 'm1', time_created: 1, data: { role: 'assistant' } }],
+    parts: [
+      {
+        id: 'p1',
+        message_id: 'm1',
+        time_created: 1,
+        data: {
+          type: 'tool',
+          tool: 'edit',
+          callID: 'call-1',
+          state: {
+            status: 'completed',
+            input: {
+              filePath: 'src/a.ts',
+              oldString: 'const a = 1',
+              newString: 'const a = 2',
+            },
+            output: 'Edit applied successfully.',
+            metadata: {
+              filediff: {
+                file: 'src/a.ts',
+                patch: '@@ -1 +1 @@\n-const a = 1\n+const a = 2\n',
+                additions: 1,
+                deletions: 1,
+              },
+            },
+            time: { start: 1, end: 2 },
+          },
+        },
+      },
+    ],
+  }
+}
+
 describe('parseOpencodeSession', () => {
   it('maps messages, reasoning and tools into normalized events', () => {
     const session = parseOpencodeSession(raw())
@@ -154,6 +191,16 @@ describe('parseOpencodeSession', () => {
     if (bash.kind === 'tool') {
       expect(bash.tool).toMatchObject({ name: 'bash', command: 'npm test' })
       expect(bash.output).toBe('passed')
+    }
+  })
+
+  it('keeps the unified diff from state.metadata.filediff.patch', () => {
+    const session = parseOpencodeSession(rawWithPatch())
+    const edit = session.events[0]
+    expect(edit.kind).toBe('tool')
+    if (edit.kind === 'tool') {
+      expect(edit.patch).toContain('-const a = 1')
+      expect(edit.patch).toContain('+const a = 2')
     }
   })
 })
