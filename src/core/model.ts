@@ -1,0 +1,104 @@
+export const SESSION_FORMAT_VERSION = 1 as const
+
+export type SessionSource = 'opencode' | 'claude' | 'generic'
+
+export interface SessionMeta {
+  id: string
+  source: SessionSource
+  title: string
+  directory?: string
+  createdAt?: number
+  updatedAt?: number
+}
+
+export interface Session extends SessionMeta {
+  version: typeof SESSION_FORMAT_VERSION
+  events: SessionEvent[]
+}
+
+interface EventBase {
+  id: string
+  ts: number
+}
+
+export interface MessageEvent extends EventBase {
+  kind: 'user_message' | 'assistant_message'
+  text: string
+}
+
+export interface ReasoningEvent extends EventBase {
+  kind: 'reasoning'
+  text: string
+}
+
+export type ToolStatus = 'pending' | 'completed' | 'error'
+
+export interface ToolEvent extends EventBase {
+  kind: 'tool'
+  callId: string
+  tool: ToolCall
+  status: ToolStatus
+  output?: string
+  isError?: boolean
+  durationMs?: number
+}
+
+export type SessionEvent = MessageEvent | ReasoningEvent | ToolEvent
+
+export interface TodoItem {
+  content: string
+  status: string
+  priority?: string
+}
+
+export type ToolCall =
+  | { name: 'write_file'; path: string; content: string }
+  | { name: 'edit_file'; path: string; oldString: string; newString: string; replaceAll: boolean }
+  | { name: 'bash'; command: string; workdir?: string }
+  | { name: 'read_file'; path: string }
+  | { name: 'list_files'; path: string }
+  | { name: 'search'; query: string; path?: string; include?: string }
+  | { name: 'todo'; todos: TodoItem[] }
+  | { name: 'other'; rawTool: string; raw: unknown }
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+export function asOptionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+export function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+export function eventText(event: SessionEvent): string {
+  switch (event.kind) {
+    case 'user_message':
+    case 'assistant_message':
+    case 'reasoning':
+      return event.text
+    case 'tool': {
+      const tool = event.tool
+      switch (tool.name) {
+        case 'write_file':
+          return tool.content
+        case 'edit_file':
+          return `${tool.oldString}\n${tool.newString}`
+        case 'bash':
+          return `${tool.command}\n${event.output ?? ''}`
+        case 'search':
+          return tool.query
+        case 'todo':
+          return tool.todos.map((item) => item.content).join('\n')
+        default:
+          return event.output ?? ''
+      }
+    }
+  }
+}

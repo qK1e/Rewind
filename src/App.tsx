@@ -1,0 +1,232 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import './App.css'
+import { ChatPanel } from './components/ChatPanel'
+import { CodeViewer } from './components/CodeViewer'
+import { FileTree } from './components/FileTree'
+import { SessionPicker } from './components/SessionPicker'
+import { TransportBar } from './components/TransportBar'
+import {
+  activeStepIndex,
+  filesAt,
+  stepFraction,
+  type Replay,
+} from './core/engine/replay'
+import { typedContent } from './core/engine/typing'
+import type { Session, SessionMeta } from './core/model'
+import { diffLineStats } from './lib/diff'
+import {
+  detectSource,
+  isTauriRuntime,
+  listOpencodeSessions,
+  loadDemoSession,
+  loadOpencodeSession,
+  loadSessionFromPath,
+  pickSessionFile,
+} from './core/sessionLoader'
+import { usePlayer } from './hooks/usePlayer'
+
+const TerminalPanel = lazy(() =>
+  import('./components/TerminalPanel').then((module) => ({ default: module.TerminalPanel })),
+)
+
+function findLastBashIndex(replay: Replay | null, activeIndex: number): number {
+  if (!replay) return -1
+  for (let index = activeIndex; index >= 0; index -= 1) {
+    const step = replay.steps[index]
+    if (step.event.kind === 'tool' && step.event.tool.name === 'bash') return index
+  }
+  return -1
+}
+
+function App() {
+  const player = usePlayer()
+  const { loadSession } = player
+  const [sessions, setSessions] = useState<SessionMeta[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [selection, setSelection] = useState<{ path: string; autoPath: string | null } | null>(
+    null,
+  )
+  const demoRequested = useRef(false)
+  const isTauri = isTauriRuntime()
+
+  const load = useCallback(
+    async (factory: () => Promise<Session> | Session) => {
+      setLoading(true)
+      setError(null)
+      try {
+        const session = await factory()
+        loadSession(session)
+        setSelection(null)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setLoading(false)
+      }
+    },
+    [loadSession],
+  )
+
+  useEffect(() => {
+    if (!isTauri) return
+    listOpencodeSessions()
+      .then(setSessions)
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      })
+  }, [isTauri])
+
+  useEffect(() => {
+    if (demoRequested.current) return
+    if (!new URLSearchParams(window.location.search).has('demo')) return
+    demoRequested.current = true
+    queueMicrotask(() => {
+      void load(loadDemoSession)
+    })
+  }, [load])
+
+  const openFile = useCallback(async () => {
+    const path = await pickSessionFile()
+    if (!path) return
+    await load(() => loadSessionFromPath(path, detectSource(path)))
+  }, [load])
+
+  const replay = player.replay
+  const activeIndex = replay ? activeStepIndex(replay.steps, player.time) : -1
+  const activeStep = replay && activeIndex >= 0 ? replay.steps[activeIndex] : null
+  const fraction = activeStep ? stepFraction(activeStep, player.time) : 0
+
+  const files = useMemo(() => {
+    if (!replay) return new Map<string, string>()
+    const base = filesAt(replay, activeIndex < 0 ? 0 : activeIndex)
+    if (activeStep?.fs) {
+      const content =
+        fraction >= 1
+          ? activeStep.fs.after
+          : typedContent(activeStep.fs.before, activeStep.fs.after, fraction)
+      base.set(activeStep.fs.path, content)
+    }
+    return base
+  }, [replay, activeIndex, activeStep, fraction])
+
+  const bashIndex = findLastBashIndex(replay, activeIndex)
+  const bashStep = replay && bashIndex >= 0 ? replay.steps[bashIndex] : null
+  const bashFraction = bashIndex >= 0 && bashIndex === activeIndex ? fraction : 1
+
+  const bashEvent = bashStep?.event
+  const command =
+    bashEvent?.kind === 'tool' && bashEvent.tool.name === 'bash' ? bashEvent.tool.command : null
+  const workdir =
+    bashEvent?.kind === 'tool' && bashEvent.tool.name === 'bash' ? bashEvent.tool.workdir : undefined
+  const output = bashEvent?.kind === 'tool' ? (bashEvent.output ?? null) : null
+  const isError = bashEvent?.kind === 'tool' ? (bashEvent.isError ?? false) : false
+
+  const filePaths = [...files.keys()].sort()
+  const autoPath = activeStep?.fs?.path ?? null
+  const manualPath = selection && selection.autoPath === autoPath ? selection.path : null
+  const displayPath =
+    manualPath && files.has(manualPath)
+      ? manualPath
+      : autoPath && files.has(autoPath)
+        ? autoPath
+        : (filePaths[0] ?? null)
+  const typing = Boolean(activeStep?.fs && fraction < 1)
+  const diff =
+    activeStep?.fs && !activeStep.conflict
+      ? diffLineStats(activeStep.fs.before, activeStep.fs.after)
+      : null
+
+  return (
+    <div className="app">
+      <header className="app-header">
+        <div className="brand">
+          ReviewViewer <span className="version">MVP</span>
+        </div>
+        <SessionPicker
+          sessions={sessions}
+          isTauri={isTauri}
+          loading={loading}
+          onDemo={() => load(loadDemoSession)}
+          onOpenFile={openFile}
+          onSelectSession={(id) => load(() => loadOpencodeSession(id))}
+        />
+        <div className="session-meta">
+          {player.session ? (
+            <>
+              <span className="session-title" data-testid="session-title">
+                {player.session.title}
+              </span>
+              <span className="session-source">
+                {player.session.source}
+                {player.session.directory ? ` · ${player.session.directory}` : ''}
+              </span>
+            </>
+          ) : (
+            <span className="session-source">сессия не загружена</span>
+          )}
+        </div>
+        {loading ? <span className="badge typing">загрузка…</span> : null}
+      </header>
+
+      <TransportBar
+        time={player.time}
+        totalMs={player.totalMs}
+        playing={player.playing}
+        speed={player.speed}
+        disabled={!replay}
+        onToggle={player.toggle}
+        onRestart={player.restart}
+        onSeek={player.seek}
+        onSpeed={player.setSpeed}
+      />
+
+      {error ? <div className="error-banner">{error}</div> : null}
+
+      <main className="workspace">
+        <ChatPanel steps={replay?.steps ?? []} activeIndex={activeIndex} time={player.time} />
+
+        <div className="center-column">
+          <CodeViewer
+            files={files}
+            path={displayPath}
+            typing={typing && activeStep?.fs?.path === displayPath}
+            conflict={Boolean(activeStep?.conflict)}
+            diff={diff}
+          />
+          <Suspense fallback={<div className="terminal" />}>
+            <TerminalPanel
+              command={command}
+              workdir={workdir}
+              output={output}
+              fraction={bashFraction}
+              isError={isError}
+            />
+          </Suspense>
+        </div>
+
+        <div className="right-column">
+          <FileTree
+            files={files}
+            selectedPath={displayPath}
+            activePath={activeStep?.fs?.path ?? null}
+            onSelect={(path) => setSelection({ path, autoPath })}
+          />
+          {!player.session ? (
+            <div className="onboarding">
+              <h2>Воспроизведите сессию агента</h2>
+              <p>
+                Загрузите лог opencode, Claude Code или универсальный JSON и посмотрите, как код
+                писался шаг за шагом.
+              </p>
+              <button type="button" className="primary-button" onClick={() => load(loadDemoSession)}>
+                Запустить демо
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </main>
+    </div>
+  )
+}
+
+export default App

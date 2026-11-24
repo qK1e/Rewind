@@ -1,0 +1,87 @@
+import type { ToolCall } from '../model'
+
+export type MutationKind = 'create' | 'modify' | 'conflict'
+
+export interface FsMutation {
+  path: string
+  before: string
+  after: string
+  kind: MutationKind
+  conflict: boolean
+}
+
+export function normalizePath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/^\.\//, '')
+}
+
+export interface EditResult {
+  after: string
+  ok: boolean
+}
+
+export function applyEdit(
+  before: string,
+  oldString: string,
+  newString: string,
+  replaceAll: boolean,
+): EditResult {
+  if (oldString.length === 0) return { after: before, ok: false }
+  if (!before.includes(oldString)) return { after: before, ok: false }
+  if (replaceAll) return { after: before.split(oldString).join(newString), ok: true }
+  const index = before.indexOf(oldString)
+  return {
+    after: before.slice(0, index) + newString + before.slice(index + oldString.length),
+    ok: true,
+  }
+}
+
+export class VirtualFs {
+  private files = new Map<string, string>()
+
+  get(path: string): string | undefined {
+    return this.files.get(normalizePath(path))
+  }
+
+  has(path: string): boolean {
+    return this.files.has(normalizePath(path))
+  }
+
+  snapshot(): Map<string, string> {
+    return new Map(this.files)
+  }
+
+  list(): string[] {
+    return [...this.files.keys()].sort()
+  }
+
+  apply(tool: ToolCall): FsMutation | null {
+    if (tool.name === 'write_file') {
+      const path = normalizePath(tool.path)
+      const before = this.files.get(path)
+      this.files.set(path, tool.content)
+      return {
+        path,
+        before: before ?? '',
+        after: tool.content,
+        kind: before === undefined ? 'create' : 'modify',
+        conflict: false,
+      }
+    }
+
+    if (tool.name === 'edit_file') {
+      const path = normalizePath(tool.path)
+      const before = this.files.get(path)
+      if (before === undefined) {
+        return { path, before: '', after: '', kind: 'conflict', conflict: true }
+      }
+      const result = applyEdit(before, tool.oldString, tool.newString, tool.replaceAll)
+      if (!result.ok) {
+        return { path, before, after: before, kind: 'conflict', conflict: true }
+      }
+      this.files.set(path, result.after)
+      return { path, before, after: result.after, kind: 'modify', conflict: false }
+    }
+
+    return null
+  }
+}

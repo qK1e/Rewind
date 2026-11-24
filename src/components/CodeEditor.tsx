@@ -1,0 +1,152 @@
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { basicSetup } from 'codemirror'
+import { Compartment, EditorState, type Extension } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
+import { css as cssLanguage } from '@codemirror/lang-css'
+import { html as htmlLanguage } from '@codemirror/lang-html'
+import { javascript as javascriptLanguage } from '@codemirror/lang-javascript'
+import { json as jsonLanguage } from '@codemirror/lang-json'
+import { markdown as markdownLanguage } from '@codemirror/lang-markdown'
+import { textPatch } from '../core/engine/typing'
+
+const languageCompartment = new Compartment()
+
+const editorTheme = EditorView.theme(
+  {
+    '&': { backgroundColor: '#0b0f15', color: '#c9d1d9', height: '100%' },
+    '.cm-scroller': {
+      fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace",
+      fontSize: '12px',
+      lineHeight: '1.5',
+    },
+    '.cm-content': { caretColor: '#58a6ff', padding: '8px 0' },
+    '.cm-gutters': { backgroundColor: '#0b0f15', color: '#3d4450', border: 'none' },
+    '.cm-lineNumbers .cm-gutterElement': { padding: '0 12px 0 8px' },
+    '.cm-activeLine': { backgroundColor: 'rgba(88, 166, 255, 0.04)' },
+    '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#5b6472' },
+    '.cm-selectionBackground, ::selection': { backgroundColor: 'rgba(31, 111, 235, 0.33)' },
+    '&.cm-focused': { outline: 'none' },
+  },
+  { dark: true },
+)
+
+const highlightStyle = HighlightStyle.define([
+  { tag: tags.comment, color: '#8b949e', fontStyle: 'italic' },
+  { tag: tags.keyword, color: '#ff7b72' },
+  { tag: [tags.string, tags.inserted, tags.processingInstruction], color: '#a5d6ff' },
+  { tag: [tags.number, tags.bool, tags.atom, tags.null], color: '#79c0ff' },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: '#ffa657' },
+  { tag: [tags.function(tags.variableName), tags.labelName], color: '#d2a8ff' },
+  { tag: [tags.definition(tags.name), tags.propertyName], color: '#79c0ff' },
+  { tag: [tags.operator, tags.operatorKeyword, tags.regexp, tags.escape], color: '#ff7b72' },
+  { tag: [tags.variableName, tags.name], color: '#c9d1d9' },
+  { tag: [tags.meta, tags.annotation, tags.modifier], color: '#d2a8ff' },
+  { tag: tags.heading, color: '#79c0ff', fontWeight: 'bold' },
+  { tag: tags.link, color: '#58a6ff', textDecoration: 'underline' },
+  { tag: tags.strong, fontWeight: 'bold' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.invalid, color: '#f85149' },
+])
+
+function languageFor(path: string | null): Extension {
+  const extension = path?.split('.').pop()?.toLowerCase() ?? ''
+  switch (extension) {
+    case 'ts':
+      return javascriptLanguage({ typescript: true })
+    case 'tsx':
+      return javascriptLanguage({ typescript: true, jsx: true })
+    case 'js':
+    case 'mjs':
+    case 'cjs':
+      return javascriptLanguage()
+    case 'jsx':
+      return javascriptLanguage({ jsx: true })
+    case 'json':
+      return jsonLanguage()
+    case 'html':
+    case 'htm':
+    case 'vue':
+    case 'svelte':
+      return htmlLanguage()
+    case 'css':
+    case 'scss':
+    case 'less':
+      return cssLanguage()
+    case 'md':
+    case 'markdown':
+      return markdownLanguage()
+    default:
+      return []
+  }
+}
+
+interface CodeEditorProps {
+  content: string
+  path: string | null
+  typing: boolean
+}
+
+export function CodeEditor({ content, path, typing }: CodeEditorProps) {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<EditorView | null>(null)
+  const latest = useRef({ content, path })
+
+  useLayoutEffect(() => {
+    latest.current = { content, path }
+  })
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: latest.current.content,
+        extensions: [
+          basicSetup,
+          editorTheme,
+          syntaxHighlighting(highlightStyle),
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+          languageCompartment.of(languageFor(latest.current.path)),
+        ],
+      }),
+      parent: host,
+    })
+    viewRef.current = view
+
+    return () => {
+      view.destroy()
+      viewRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const current = view.state.doc.toString()
+    if (current === content) return
+
+    view.dispatch({ changes: textPatch(current, content) })
+
+    if (typing) {
+      requestAnimationFrame(() => {
+        if (viewRef.current !== view) return
+        const scroller = view.scrollDOM
+        const distanceToBottom =
+          scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
+        if (distanceToBottom < 60) scroller.scrollTop = scroller.scrollHeight
+      })
+    }
+  }, [content, typing])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({ effects: languageCompartment.reconfigure(languageFor(path)) })
+  }, [path])
+
+  return <div className="cm-host" ref={hostRef} />
+}

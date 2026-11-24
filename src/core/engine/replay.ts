@@ -1,0 +1,89 @@
+import type { Session } from '../model'
+import { buildSchedule, DEFAULT_TIMING, type ScheduledStep, type TimingOptions } from './timing'
+import { VirtualFs, type FsMutation } from './virtualFs'
+import { clamp01 } from './typing'
+
+export interface ReplayStep extends ScheduledStep {
+  fs: FsMutation | null
+  conflict: boolean
+}
+
+export interface ReplaySnapshot {
+  at: number
+  files: Map<string, string>
+}
+
+export interface Replay {
+  session: Session
+  steps: ReplayStep[]
+  totalMs: number
+  snapshots: ReplaySnapshot[]
+  finalFiles: Map<string, string>
+}
+
+const SNAPSHOT_INTERVAL = 40
+
+export function buildReplay(session: Session, options: TimingOptions = DEFAULT_TIMING): Replay {
+  const schedule = buildSchedule(session.events, options)
+  const fs = new VirtualFs()
+  const steps: ReplayStep[] = []
+  const snapshots: ReplaySnapshot[] = [{ at: 0, files: fs.snapshot() }]
+
+  schedule.forEach((scheduled, index) => {
+    const mutation = scheduled.event.kind === 'tool' ? fs.apply(scheduled.event.tool) : null
+    steps.push({ ...scheduled, fs: mutation, conflict: mutation?.conflict ?? false })
+    if ((index + 1) % SNAPSHOT_INTERVAL === 0) {
+      snapshots.push({ at: index + 1, files: fs.snapshot() })
+    }
+  })
+
+  const last = steps.at(-1)
+
+  return {
+    session,
+    steps,
+    totalMs: last ? last.startMs + last.durationMs : 0,
+    snapshots,
+    finalFiles: fs.snapshot(),
+  }
+}
+
+export function filesAt(replay: Replay, appliedSteps: number): Map<string, string> {
+  const target = Math.max(0, Math.min(appliedSteps, replay.steps.length))
+  let snapshot = replay.snapshots[0]
+
+  for (const candidate of replay.snapshots) {
+    if (candidate.at <= target) snapshot = candidate
+    else break
+  }
+
+  const files = new Map(snapshot.files)
+  for (let index = snapshot.at; index < target; index += 1) {
+    const mutation = replay.steps[index].fs
+    if (mutation && !mutation.conflict) files.set(mutation.path, mutation.after)
+  }
+  return files
+}
+
+export function activeStepIndex(steps: ReplayStep[], timeMs: number): number {
+  let low = 0
+  let high = steps.length - 1
+  let result = -1
+
+  while (low <= high) {
+    const middle = (low + high) >> 1
+    if (steps[middle].startMs <= timeMs) {
+      result = middle
+      low = middle + 1
+    } else {
+      high = middle - 1
+    }
+  }
+
+  return result
+}
+
+export function stepFraction(step: ReplayStep, timeMs: number): number {
+  if (step.durationMs <= 0) return 1
+  return clamp01((timeMs - step.startMs) / step.durationMs)
+}
