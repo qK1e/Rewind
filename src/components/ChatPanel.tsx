@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import type { ReplayStep } from '../core/engine/replay'
 import { stepFraction } from '../core/engine/replay'
 import { revealText } from '../core/engine/typing'
+import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { describeTool } from '../lib/toolInfo'
 
 interface ChatPanelProps {
@@ -11,11 +12,36 @@ interface ChatPanelProps {
 }
 
 export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
-  const endRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickRef = useRef(true)
+  const outputRef = useRef<HTMLPreElement>(null)
+  const outputStickRef = useRef(true)
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'nearest' })
+  useLayoutEffect(() => {
+    stickRef.current = true
+    outputStickRef.current = true
+  }, [steps])
+
+  useLayoutEffect(() => {
+    outputStickRef.current = true
   }, [activeIndex])
+
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    if (scroll && stickRef.current) scrollToBottom(scroll)
+    const output = outputRef.current
+    if (output && outputStickRef.current) scrollToBottom(output)
+  }, [steps, activeIndex, time])
+
+  const handleScroll = () => {
+    const scroll = scrollRef.current
+    if (scroll) stickRef.current = isNearBottom(scroll)
+  }
+
+  const handleOutputScroll = () => {
+    const output = outputRef.current
+    if (output) outputStickRef.current = isNearBottom(output)
+  }
 
   if (activeIndex < 0) {
     return (
@@ -29,7 +55,7 @@ export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
   return (
     <div className="chat-panel">
       <div className="panel-title">Диалог</div>
-      <div className="chat-scroll">
+      <div className="chat-scroll" ref={scrollRef} onScroll={handleScroll} data-testid="chat-scroll">
         {steps.map((step, index) => {
           if (index > activeIndex) return null
           const fraction = index === activeIndex ? stepFraction(step, time) : 1
@@ -80,11 +106,18 @@ export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
                 </span>
               </div>
               {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
-              {output ? <pre className="tool-output">{output}</pre> : null}
+              {output ? (
+                <pre
+                  className="tool-output"
+                  ref={isActive ? outputRef : undefined}
+                  onScroll={isActive ? handleOutputScroll : undefined}
+                >
+                  {output}
+                </pre>
+              ) : null}
             </div>
           )
         })}
-        <div ref={endRef} />
       </div>
     </div>
   )
