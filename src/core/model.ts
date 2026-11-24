@@ -55,7 +55,7 @@ export type ToolCall =
   | { name: 'write_file'; path: string; content: string }
   | { name: 'edit_file'; path: string; oldString: string; newString: string; replaceAll: boolean }
   | { name: 'bash'; command: string; workdir?: string }
-  | { name: 'read_file'; path: string }
+  | { name: 'read_file'; path: string; content?: string }
   | { name: 'list_files'; path: string }
   | { name: 'search'; query: string; path?: string; include?: string }
   | { name: 'todo'; todos: TodoItem[] }

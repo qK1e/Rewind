@@ -10,6 +10,11 @@ export interface FsMutation {
   conflict: boolean
 }
 
+export interface FileSeed {
+  path: string
+  content: string
+}
+
 export function normalizePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/^\.\//, '')
 }
@@ -52,6 +57,13 @@ export class VirtualFs {
 
   list(): string[] {
     return [...this.files.keys()].sort()
+  }
+
+  seed(path: string, content: string): FileSeed | null {
+    const normalized = normalizePath(path)
+    if (this.files.has(normalized)) return null
+    this.files.set(normalized, content)
+    return { path: normalized, content }
   }
 
   apply(tool: ToolCall): FsMutation | null {

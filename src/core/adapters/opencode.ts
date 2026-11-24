@@ -45,20 +45,38 @@ function readToolEvent(part: OpencodeRawPart): SessionEvent | null {
   if (!isRecord(data)) return null
 
   const state = isRecord(data.state) ? data.state : {}
-  const tool = asString(data.tool, 'unknown')
+  const toolName = asString(data.tool, 'unknown')
   const time = isRecord(state.time) ? state.time : {}
   const start = asNumber(time.start, part.time_created)
   const end = asNumber(time.end, start)
+  const status = toolStatus(state.status)
+
+  let tool = mapTool(toolName, state.input)
+  if (tool.name === 'read_file') {
+    const metadata = isRecord(state.metadata) ? state.metadata : {}
+    const display = isRecord(metadata.display) ? metadata.display : {}
+    const text = asOptionalString(display.text)
+    const lineStart = asNumber(display.lineStart, 1)
+    const lineEnd = asNumber(display.lineEnd, Number.MAX_SAFE_INTEGER)
+    const totalLines = asNumber(display.totalLines, lineEnd)
+    const isFullFile =
+      display.type === 'file' &&
+      metadata.truncated !== true &&
+      text !== undefined &&
+      lineStart <= 1 &&
+      lineEnd >= totalLines
+    if (isFullFile) tool = { ...tool, content: text }
+  }
 
   return {
     kind: 'tool',
     id: part.id,
     ts: start,
     callId: asString(data.callID, part.id),
-    tool: mapTool(tool, state.input),
-    status: toolStatus(state.status),
-    output: asOptionalString(state.output),
-    isError: toolStatus(state.status) === 'error',
+    tool,
+    status,
+    output: tool.name === 'read_file' ? undefined : asOptionalString(state.output),
+    isError: status === 'error',
     durationMs: Math.max(0, end - start),
   }
 }

@@ -42,6 +42,13 @@ describe('VirtualFs', () => {
     expect(conflict).toMatchObject({ kind: 'conflict', conflict: true })
     expect(fs.list()).toEqual(['src/a.ts'])
   })
+
+  it('seeds a file only when it is still unknown', () => {
+    const fs = new VirtualFs()
+    expect(fs.seed('a.ts', 'one')).toEqual({ path: 'a.ts', content: 'one' })
+    expect(fs.seed('a.ts', 'two')).toBeNull()
+    expect(fs.get('a.ts')).toBe('one')
+  })
 })
 
 describe('normalizePath', () => {

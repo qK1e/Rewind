@@ -15,7 +15,6 @@ pub struct SessionSummary {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct SessionDetail {
     id: String,
     title: String,
@@ -25,7 +24,6 @@ struct SessionDetail {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct MessageRow {
     id: String,
     time_created: i64,
@@ -33,7 +31,6 @@ struct MessageRow {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct PartRow {
     id: String,
     message_id: String,
@@ -308,6 +305,18 @@ mod tests {
         assert_eq!(raw.parts.len(), 2);
         assert_eq!(raw.parts[1].data["tool"], "write");
         assert_eq!(raw.parts[1].data["state"]["input"]["content"], "x");
+
+        let payload = serde_json::to_value(&raw).unwrap();
+        assert!(payload["session"].get("time_created").is_some());
+        assert!(payload["messages"][0].get("time_created").is_some());
+        assert!(payload["parts"][0].get("message_id").is_some());
+        assert!(payload["parts"][0].get("time_created").is_some());
+        assert!(payload["parts"][0].get("messageId").is_none());
+
+        let summaries = serde_json::to_value(&sessions).unwrap();
+        assert!(summaries[0].get("createdAt").is_some());
+        assert!(summaries[0].get("updatedAt").is_some());
+        assert!(summaries[0].get("created_at").is_none());
 
         std::env::remove_var("REVIEWVIEWER_OPENCODE_DB");
         let _ = std::fs::remove_dir_all(db.parent().unwrap());

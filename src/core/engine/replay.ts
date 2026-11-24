@@ -1,10 +1,11 @@
 import type { Session } from '../model'
 import { buildSchedule, DEFAULT_TIMING, type ScheduledStep, type TimingOptions } from './timing'
-import { VirtualFs, type FsMutation } from './virtualFs'
+import { VirtualFs, type FileSeed, type FsMutation } from './virtualFs'
 import { clamp01 } from './typing'
 
 export interface ReplayStep extends ScheduledStep {
   fs: FsMutation | null
+  seed: FileSeed | null
   conflict: boolean
 }
 
@@ -30,8 +31,20 @@ export function buildReplay(session: Session, options: TimingOptions = DEFAULT_T
   const snapshots: ReplaySnapshot[] = [{ at: 0, files: fs.snapshot() }]
 
   schedule.forEach((scheduled, index) => {
-    const mutation = scheduled.event.kind === 'tool' ? fs.apply(scheduled.event.tool) : null
-    steps.push({ ...scheduled, fs: mutation, conflict: mutation?.conflict ?? false })
+    const tool = scheduled.event.kind === 'tool' ? scheduled.event.tool : null
+    const seed =
+      tool?.name === 'read_file' && tool.content !== undefined
+        ? fs.seed(tool.path, tool.content)
+        : null
+    const mutation = tool ? fs.apply(tool) : null
+
+    steps.push({
+      ...scheduled,
+      fs: mutation,
+      seed,
+      conflict: mutation?.conflict ?? false,
+    })
+
     if ((index + 1) % SNAPSHOT_INTERVAL === 0) {
       snapshots.push({ at: index + 1, files: fs.snapshot() })
     }
@@ -59,7 +72,9 @@ export function filesAt(replay: Replay, appliedSteps: number): Map<string, strin
 
   const files = new Map(snapshot.files)
   for (let index = snapshot.at; index < target; index += 1) {
-    const mutation = replay.steps[index].fs
+    const step = replay.steps[index]
+    if (step.seed) files.set(step.seed.path, step.seed.content)
+    const mutation = step.fs
     if (mutation && !mutation.conflict) files.set(mutation.path, mutation.after)
   }
   return files

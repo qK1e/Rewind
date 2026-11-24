@@ -41,7 +41,11 @@ function coerceTool(value: unknown): ToolCall {
         workdir: asOptionalString(value.workdir),
       }
     case 'read_file':
-      return { name: 'read_file', path: asString(value.path) }
+      return {
+        name: 'read_file',
+        path: asString(value.path),
+        content: asOptionalString(value.content),
+      }
     case 'list_files':
       return { name: 'list_files', path: asString(value.path, '.') }
     case 'search':

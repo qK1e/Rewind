@@ -105,6 +105,47 @@ describe('buildReplay', () => {
   })
 })
 
+describe('read seeding', () => {
+  it('seeds pre-existing files so later edits apply', () => {
+    const replay = buildReplay(
+      sessionOf([
+        {
+          kind: 'tool',
+          id: 'r',
+          ts: 0,
+          callId: 'c0',
+          tool: {
+            name: 'read_file',
+            path: 'src/existing.ts',
+            content: 'const a = 1\n',
+          },
+          status: 'completed',
+        },
+        {
+          kind: 'tool',
+          id: 'e',
+          ts: 1,
+          callId: 'c1',
+          tool: {
+            name: 'edit_file',
+            path: 'src/existing.ts',
+            oldString: '1',
+            newString: '2',
+            replaceAll: false,
+          },
+          status: 'completed',
+        },
+      ]),
+      DEFAULT_TIMING,
+    )
+
+    expect(replay.steps[0].seed).toMatchObject({ path: 'src/existing.ts' })
+    expect(replay.steps[1].conflict).toBe(false)
+    expect(filesAt(replay, 1).get('src/existing.ts')).toBe('const a = 1\n')
+    expect(filesAt(replay, 2).get('src/existing.ts')).toBe('const a = 2\n')
+  })
+})
+
 describe('demo session', () => {
   it('replays without patch conflicts', () => {
     const replay = buildReplay(createDemoSession(), DEFAULT_TIMING)

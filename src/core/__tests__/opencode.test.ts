@@ -50,6 +50,60 @@ function raw(): OpencodeRawSession {
           },
         },
       },
+      {
+        id: 'p6',
+        message_id: 'm2',
+        time_created: 6,
+        data: {
+          type: 'tool',
+          tool: 'read',
+          callID: 'call-3',
+          state: {
+            status: 'completed',
+            input: { filePath: 'src/existing.ts' },
+            output: '<full file>',
+            metadata: {
+              truncated: false,
+              display: {
+                type: 'file',
+                path: 'src/existing.ts',
+                text: 'export const existing = 1',
+                lineStart: 1,
+                lineEnd: 1,
+                totalLines: 1,
+              },
+            },
+            time: { start: 6, end: 7 },
+          },
+        },
+      },
+      {
+        id: 'p7',
+        message_id: 'm2',
+        time_created: 7,
+        data: {
+          type: 'tool',
+          tool: 'read',
+          callID: 'call-4',
+          state: {
+            status: 'completed',
+            input: { filePath: 'src/big.ts', offset: 10 },
+            output: '<partial file>',
+            metadata: {
+              truncated: false,
+              display: {
+                type: 'file',
+                path: 'src/big.ts',
+                text: 'partial chunk',
+                lineStart: 10,
+                lineEnd: 20,
+                totalLines: 100,
+              },
+            },
+            time: { start: 7, end: 8 },
+          },
+        },
+      },
       { id: 'p5', message_id: 'm2', time_created: 5, data: { type: 'step-start' } },
     ],
   }
@@ -65,6 +119,8 @@ describe('parseOpencodeSession', () => {
       'reasoning',
       'tool',
       'tool',
+      'tool',
+      'tool',
     ])
 
     const write = session.events[2]
@@ -75,7 +131,25 @@ describe('parseOpencodeSession', () => {
       expect(write.durationMs).toBe(5)
     }
 
-    const bash = session.events[3]
+    const read = session.events[3]
+    expect(read.kind).toBe('tool')
+    if (read.kind === 'tool') {
+      expect(read.tool).toMatchObject({
+        name: 'read_file',
+        path: 'src/existing.ts',
+        content: 'export const existing = 1',
+      })
+      expect(read.output).toBeUndefined()
+    }
+
+    const partialRead = session.events[4]
+    expect(partialRead.kind).toBe('tool')
+    if (partialRead.kind === 'tool') {
+      expect(partialRead.tool).toMatchObject({ name: 'read_file', path: 'src/big.ts' })
+      expect(partialRead.tool.name === 'read_file' && partialRead.tool.content).toBeUndefined()
+    }
+
+    const bash = session.events[5]
     expect(bash.kind).toBe('tool')
     if (bash.kind === 'tool') {
       expect(bash.tool).toMatchObject({ name: 'bash', command: 'npm test' })

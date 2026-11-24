@@ -99,6 +99,9 @@ function App() {
   const files = useMemo(() => {
     if (!replay) return new Map<string, string>()
     const base = filesAt(replay, activeIndex < 0 ? 0 : activeIndex)
+    if (activeStep?.seed) {
+      base.set(activeStep.seed.path, activeStep.seed.content)
+    }
     if (activeStep?.fs) {
       const content =
         fraction >= 1
@@ -122,7 +125,8 @@ function App() {
   const isError = bashEvent?.kind === 'tool' ? (bashEvent.isError ?? false) : false
 
   const filePaths = [...files.keys()].sort()
-  const autoPath = activeStep?.fs?.path ?? null
+  const activeFile = activeStep?.fs?.path ?? activeStep?.seed?.path ?? null
+  const autoPath = activeFile
   const manualPath = selection && selection.autoPath === autoPath ? selection.path : null
   const displayPath =
     manualPath && files.has(manualPath)
@@ -208,7 +212,7 @@ function App() {
           <FileTree
             files={files}
             selectedPath={displayPath}
-            activePath={activeStep?.fs?.path ?? null}
+            activePath={activeFile}
             onSelect={(path) => setSelection({ path, autoPath })}
           />
           {!player.session ? (
