@@ -667,7 +667,6 @@
 .term-host {
   position: absolute;
   inset: 0;
-  padding: 6px 8px;
 }
 
 .term-host.is-hidden {
@@ -676,6 +675,7 @@
 
 .term-host .xterm {
   height: 100%;
+  padding: 6px 8px;
 }
 
 .term-empty {
