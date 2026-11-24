@@ -2,18 +2,26 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import './App.css'
 import { ChatPanel } from './components/ChatPanel'
 import { CodeViewer } from './components/CodeViewer'
+import {
+  FileHistoryControls,
+  type ChangePosition,
+  type FileViewMode,
+} from './components/FileHistoryControls'
 import { FileTree } from './components/FileTree'
 import { SessionPicker } from './components/SessionPicker'
 import { TransportBar } from './components/TransportBar'
 import {
   activeStepIndex,
+  fileChangeIndices,
   filesAt,
+  findChangeIndex,
+  sessionChangeIndices,
   stepFraction,
   type Replay,
 } from './core/engine/replay'
 import { typedContent } from './core/engine/typing'
 import type { Session, SessionMeta } from './core/model'
-import { changedLineNumbers, diffLineStats, unifiedDiffStats } from './lib/diff'
+import { buildUnifiedDiff, changedLineNumbers, unifiedDiffStats } from './lib/diff'
 import {
   detectSource,
   isTauriRuntime,
@@ -30,6 +38,11 @@ const TerminalPanel = lazy(() =>
 )
 
 const NO_CHANGED_LINES: number[] = []
+
+function changePosition(indices: readonly number[], activeIndex: number): ChangePosition | null {
+  const position = indices.indexOf(activeIndex)
+  return position >= 0 ? { current: position + 1, total: indices.length } : null
+}
 
 function findLastBashIndex(replay: Replay | null, activeIndex: number): number {
   if (!replay) return -1
@@ -49,6 +62,7 @@ function App() {
   const [selection, setSelection] = useState<{ path: string; autoPath: string | null } | null>(
     null,
   )
+  const [viewMode, setViewMode] = useState<FileViewMode>('after')
   const demoRequested = useRef(false)
   const isTauri = isTauriRuntime()
 
@@ -60,6 +74,7 @@ function App() {
         const session = await factory()
         loadSession(session)
         setSelection(null)
+        setViewMode('after')
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause))
       } finally {
@@ -105,14 +120,14 @@ function App() {
       base.set(activeStep.seed.path, activeStep.seed.content)
     }
     if (activeStep?.fs) {
-      const content =
-        fraction >= 1
-          ? activeStep.fs.after
-          : typedContent(activeStep.fs.before, activeStep.fs.after, fraction)
+      const settled = fraction >= 1 || (!player.playing && fraction === 0)
+      const content = settled
+        ? activeStep.fs.after
+        : typedContent(activeStep.fs.before, activeStep.fs.after, fraction)
       base.set(activeStep.fs.path, content)
     }
     return base
-  }, [replay, activeIndex, activeStep, fraction])
+  }, [replay, activeIndex, activeStep, fraction, player.playing])
 
   const bashIndex = findLastBashIndex(replay, activeIndex)
   const bashStep = replay && bashIndex >= 0 ? replay.steps[bashIndex] : null
@@ -139,19 +154,50 @@ function App() {
       : autoPath && (files.has(autoPath) || conflict)
         ? autoPath
         : (filePaths[0] ?? null)
-  const typing = Boolean(activeStep?.fs && !conflict && fraction < 1)
-  const diff =
-    activeStep?.fs && !conflict
-      ? diffLineStats(activeStep.fs.before, activeStep.fs.after)
-      : patch
-        ? unifiedDiffStats(patch)
-        : null
+  const typing = Boolean(
+    activeStep?.fs && !conflict && fraction < 1 && (player.playing || fraction > 0),
+  )
+  const activeChange = Boolean(activeStep?.fs && activeStep.fs.path === displayPath)
+  const beforeContent = activeChange && activeStep?.fs ? activeStep.fs.before : null
+  const diffText = useMemo(() => {
+    if (!activeChange || !activeStep?.fs || !displayPath) return null
+    if (activeStep.conflict) return patch
+    return buildUnifiedDiff(displayPath, activeStep.fs.before, activeStep.fs.after)
+  }, [activeChange, activeStep, displayPath, patch])
+  const diff = diffText !== null ? unifiedDiffStats(diffText) : null
   const changedLines = useMemo(() => {
     if (!activeStep?.fs || activeStep.conflict || activeStep.fs.path !== displayPath) {
       return NO_CHANGED_LINES
     }
     return changedLineNumbers(files.get(displayPath) ?? '', activeStep.fs.before)
   }, [activeStep, displayPath, files])
+
+  const fileChanges = useMemo(
+    () => (replay ? fileChangeIndices(replay.steps, displayPath) : []),
+    [replay, displayPath],
+  )
+  const sessionChanges = useMemo(
+    () => (replay ? sessionChangeIndices(replay.steps) : []),
+    [replay],
+  )
+  const filePosition = changePosition(fileChanges, activeIndex)
+  const sessionPosition = changePosition(sessionChanges, activeIndex)
+  const previousFileChange = findChangeIndex(fileChanges, activeIndex, -1)
+  const nextFileChange = findChangeIndex(fileChanges, activeIndex, 1)
+  const previousSessionChange = findChangeIndex(sessionChanges, activeIndex, -1)
+  const nextSessionChange = findChangeIndex(sessionChanges, activeIndex, 1)
+
+  const { pause, seek } = player
+  const jumpToChange = useCallback(
+    (index: number | null, resetSelection: boolean) => {
+      if (!replay || index === null) return
+      const step = replay.steps[index]
+      pause()
+      seek(step.startMs)
+      if (resetSelection) setSelection(null)
+    },
+    [replay, pause, seek],
+  )
 
   return (
     <div className="app">
@@ -208,9 +254,28 @@ function App() {
             path={displayPath}
             typing={typing && activeStep?.fs?.path === displayPath}
             conflict={conflict}
-            patch={patch}
             diff={diff}
             changedLines={changedLines}
+            mode={viewMode}
+            before={beforeContent}
+            diffText={diffText}
+            history={
+              <FileHistoryControls
+                changeAvailable={activeChange}
+                mode={viewMode}
+                onModeChange={setViewMode}
+                filePosition={filePosition}
+                sessionPosition={sessionPosition}
+                canPrevFile={previousFileChange !== null}
+                canNextFile={nextFileChange !== null}
+                canPrevSession={previousSessionChange !== null}
+                canNextSession={nextSessionChange !== null}
+                onPrevFile={() => jumpToChange(previousFileChange, false)}
+                onNextFile={() => jumpToChange(nextFileChange, false)}
+                onPrevSession={() => jumpToChange(previousSessionChange, true)}
+                onNextSession={() => jumpToChange(nextSessionChange, true)}
+              />
+            }
           />
           <Suspense fallback={<div className="terminal" />}>
             <TerminalPanel

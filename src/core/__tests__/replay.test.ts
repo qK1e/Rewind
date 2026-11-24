@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   activeStepIndex,
   buildReplay,
+  fileChangeIndices,
   filesAt,
+  findChangeIndex,
+  isFileChange,
+  sessionChangeIndices,
   type Replay,
 } from '../engine/replay'
 import { DEFAULT_TIMING } from '../engine/timing'
@@ -102,6 +106,70 @@ describe('buildReplay', () => {
     expect(replay.totalMs).toBeGreaterThan(0)
     expect(activeStepIndex(replay.steps, 0)).toBe(0)
     expect(activeStepIndex(replay.steps, replay.totalMs)).toBe(replay.steps.length - 1)
+  })
+})
+
+describe('file change helpers', () => {
+  it('treats only steps with fs mutations as changes', () => {
+    const replay = buildReplay(sampleSession(), DEFAULT_TIMING)
+    expect(replay.steps.map(isFileChange)).toEqual([false, true, true, false])
+  })
+
+  it('lists changes for a specific file and for the whole session', () => {
+    const replay = buildReplay(sampleSession(), DEFAULT_TIMING)
+    expect(fileChangeIndices(replay.steps, 'src/a.ts')).toEqual([1, 2])
+    expect(fileChangeIndices(replay.steps, 'src/other.ts')).toEqual([])
+    expect(fileChangeIndices(replay.steps, null)).toEqual([])
+    expect(sessionChangeIndices(replay.steps)).toEqual([1, 2])
+  })
+
+  it('finds previous and next changes around the active step', () => {
+    const indices = [1, 4, 7]
+    expect(findChangeIndex(indices, 4, -1)).toBe(1)
+    expect(findChangeIndex(indices, 4, 1)).toBe(7)
+    expect(findChangeIndex(indices, 2, -1)).toBe(1)
+    expect(findChangeIndex(indices, 2, 1)).toBe(4)
+    expect(findChangeIndex(indices, -1, 1)).toBe(1)
+    expect(findChangeIndex(indices, -1, -1)).toBeNull()
+    expect(findChangeIndex(indices, 1, -1)).toBeNull()
+    expect(findChangeIndex(indices, 7, 1)).toBeNull()
+  })
+
+  it('does not treat read seeding as a change', () => {
+    const replay = buildReplay(
+      sessionOf([
+        {
+          kind: 'tool',
+          id: 'r',
+          ts: 0,
+          callId: 'c0',
+          tool: {
+            name: 'read_file',
+            path: 'src/existing.ts',
+            content: 'const a = 1\n',
+          },
+          status: 'completed',
+        },
+        {
+          kind: 'tool',
+          id: 'e',
+          ts: 1,
+          callId: 'c1',
+          tool: {
+            name: 'edit_file',
+            path: 'src/existing.ts',
+            oldString: '1',
+            newString: '2',
+            replaceAll: false,
+          },
+          status: 'completed',
+        },
+      ]),
+      DEFAULT_TIMING,
+    )
+
+    expect(sessionChangeIndices(replay.steps)).toEqual([1])
+    expect(fileChangeIndices(replay.steps, 'src/existing.ts')).toEqual([1])
   })
 })
 

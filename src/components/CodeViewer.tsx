@@ -1,19 +1,25 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import type { DiffStats } from '../lib/diff'
 import { DiffView } from './DiffView'
+import type { FileViewMode } from './FileHistoryControls'
 
 const CodeEditor = lazy(() =>
   import('./CodeEditor').then((module) => ({ default: module.CodeEditor })),
 )
+
+const NO_CHANGED_LINES: number[] = []
 
 interface CodeViewerProps {
   files: Map<string, string>
   path: string | null
   typing: boolean
   conflict: boolean
-  patch: string | null
   diff: DiffStats | null
   changedLines: readonly number[]
+  mode: FileViewMode
+  before: string | null
+  diffText: string | null
+  history?: ReactNode
 }
 
 export function CodeViewer({
@@ -21,13 +27,22 @@ export function CodeViewer({
   path,
   typing,
   conflict,
-  patch,
   diff,
   changedLines,
+  mode,
+  before,
+  diffText,
+  history,
 }: CodeViewerProps) {
-  const content = path ? (files.get(path) ?? '') : ''
+  const changeView = before !== null
+  const activeMode: FileViewMode = changeView ? mode : 'after'
+  const content =
+    activeMode === 'before' && before !== null ? before : path ? (files.get(path) ?? '') : ''
   const lineCount = content.length === 0 ? 0 : content.split('\n').length
-  const showPatch = conflict && patch !== null
+  const showDiff = changeView && activeMode === 'diff'
+  const showTyping = typing && activeMode === 'after'
+  const showChangedLines = activeMode === 'after' ? changedLines : NO_CHANGED_LINES
+  const diffEmpty = showDiff && diffText === ''
 
   return (
     <section className="code-viewer">
@@ -35,18 +50,29 @@ export function CodeViewer({
         <span className="code-path" data-testid="code-path">
           {path ?? 'Файл не выбран'}
         </span>
-        {typing ? <span className="badge typing">печатает…</span> : null}
+        {showTyping ? <span className="badge typing">печатает…</span> : null}
         {conflict ? <span className="badge warn">конфликт патча</span> : null}
-        {showPatch ? <span className="badge diff">unified diff</span> : null}
+        {showDiff && diffText ? <span className="badge diff">unified diff</span> : null}
         {diff && diff.added > 0 ? <span className="badge add">+{diff.added}</span> : null}
         {diff && diff.removed > 0 ? <span className="badge del">−{diff.removed}</span> : null}
-        {path && !showPatch ? <span className="code-meta">{lineCount} строк</span> : null}
+        {history}
+        {path && !showDiff ? <span className="code-meta">{lineCount} строк</span> : null}
       </div>
 
       {path ? (
         <div className="code-scroll">
-          {showPatch ? (
-            <DiffView patch={patch} />
+          {showDiff ? (
+            diffText ? (
+              <DiffView patch={diffText} />
+            ) : (
+              <div className="code-empty">
+                <p>
+                  {diffEmpty
+                    ? 'В этом шаге нет текстовых изменений.'
+                    : 'Diff недоступен для этого шага.'}
+                </p>
+              </div>
+            )
           ) : (
             <Suspense
               fallback={
@@ -58,8 +84,8 @@ export function CodeViewer({
               <CodeEditor
                 content={content}
                 path={path}
-                typing={typing}
-                changedLines={changedLines}
+                typing={showTyping}
+                changedLines={showChangedLines}
               />
             </Suspense>
           )}

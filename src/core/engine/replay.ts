@@ -1,6 +1,6 @@
 import type { Session } from '../model'
 import { buildSchedule, DEFAULT_TIMING, type ScheduledStep, type TimingOptions } from './timing'
-import { VirtualFs, type FileSeed, type FsMutation } from './virtualFs'
+import { normalizePath, VirtualFs, type FileSeed, type FsMutation } from './virtualFs'
 import { clamp01 } from './typing'
 
 export interface ReplayStep extends ScheduledStep {
@@ -101,4 +101,46 @@ export function activeStepIndex(steps: ReplayStep[], timeMs: number): number {
 export function stepFraction(step: ReplayStep, timeMs: number): number {
   if (step.durationMs <= 0) return 1
   return clamp01((timeMs - step.startMs) / step.durationMs)
+}
+
+export function isFileChange(step: ReplayStep): boolean {
+  return step.fs !== null
+}
+
+export function fileChangeIndices(steps: ReplayStep[], path: string | null): number[] {
+  if (!path) return []
+  const target = normalizePath(path)
+  const indices: number[] = []
+  steps.forEach((step, index) => {
+    if (step.fs && normalizePath(step.fs.path) === target) indices.push(index)
+  })
+  return indices
+}
+
+export function sessionChangeIndices(steps: ReplayStep[]): number[] {
+  const indices: number[] = []
+  steps.forEach((step, index) => {
+    if (isFileChange(step)) indices.push(index)
+  })
+  return indices
+}
+
+export function findChangeIndex(
+  indices: readonly number[],
+  activeIndex: number,
+  direction: -1 | 1,
+): number | null {
+  if (direction === -1) {
+    let result: number | null = null
+    for (const index of indices) {
+      if (index < activeIndex) result = index
+      else break
+    }
+    return result
+  }
+
+  for (const index of indices) {
+    if (index > activeIndex) return index
+  }
+  return null
 }

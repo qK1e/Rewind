@@ -41,14 +41,15 @@ Desktop-приложение для просмотра истории сесси
 - Чат: сообщения, reasoning, tool-карточки со статусами и выводом.
 - CodeMirror 6: подсветка для ts/tsx/js/jsx, html, css/scss, json, markdown; read-only; дерево файлов.
 - Diff-статистика `+N/−N` для активного изменения.
+- История файлов: режимы «После / Diff / До» для активного шага и навигация по изменениям выбранного файла и всей сессии со счётчиками позиции.
 - Fallback для конфликтов: unified diff из `state.metadata.filediff.patch` вместо пустого/устаревшего файла.
 - Подсветка изменённых строк в CodeMirror (decorations), в том числе по ходу посимвольной печати.
 - xterm.js: команды bash и их вывод без перерисовки всего экрана.
 - Демо-сессия, автозапуск через `?demo=1`.
 
 ### Тесты и качество
-- 31 unit-тест (Vitest): адаптеры, VirtualFS, replay, typing, diff, подсветка строк.
-- 3 Playwright e2e (системный Edge): онбординг, полный прогон демо, посимвольная печать, скорость и подсветка строк.
+- 39 unit-тестов (Vitest): адаптеры, VirtualFS, replay, история изменений, typing, diff, подсветка строк.
+- 5 Playwright e2e (системный Edge): онбординг, полный прогон демо, посимвольная печать, режимы истории и навигация по изменениям.
 - 1 Rust-тест: чтение opencode БД и контракт JSON-ключей.
 - `npm run typecheck`, `npm run lint` (0 warnings), `npm run build` — зелёные.
 
@@ -87,7 +88,7 @@ src/core/model.ts     session.v1
 src/core/adapters/    opencode.ts, claude.ts, generic.ts, tools.ts
 src/core/engine/      virtualFs.ts, replay.ts, timing.ts, typing.ts
 src/core/demo/        демо-сессия
-src/components/       ChatPanel, CodeEditor/CodeViewer, TerminalPanel, FileTree, TransportBar
+src/components/       ChatPanel, CodeEditor/CodeViewer, FileHistoryControls, DiffView, TerminalPanel, FileTree, TransportBar
 src/hooks/usePlayer.ts
 e2e/                  Playwright-сценарии
 ```
@@ -100,7 +101,7 @@ e2e/                  Playwright-сценарии
 - Тайминги внутри сообщений синтетические: реального посимвольного ввода в логах нет.
 - Огромные сессии: весь JSON грузится и парсится в main thread; нет виртуализации чата и worker'а.
 - Большие `write` растягивают таймлайн (десятки минут в cinematic-режиме).
-- Diff пока в виде статистики, без подсветки строк.
+- Diff строится по общему префиксу и суффиксу (без LCS), поэтому далёкие изменения попадают в один крупный хунк.
 - Claude Code: контент `read` не используется для засева ФС.
 - Путь к БД opencode фиксирован (кроме env override); схема может меняться между версиями opencode.
 - Нет установщиков, автообновления и CI.
@@ -109,7 +110,6 @@ e2e/                  Playwright-сценарии
 ## План
 
 ### Ближайшее
-- Историю файлов: показывать состояние файла до/после шага, навигация по изменениям.
 - Навигация по таймлайну: прыжки между сообщениями/шагами, горячие клавиши (space, ←/→).
 
 ### Данные и корректность
