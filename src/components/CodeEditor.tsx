@@ -15,7 +15,7 @@ import { html as htmlLanguage } from '@codemirror/lang-html'
 import { javascript as javascriptLanguage } from '@codemirror/lang-javascript'
 import { json as jsonLanguage } from '@codemirror/lang-json'
 import { markdown as markdownLanguage } from '@codemirror/lang-markdown'
-import { textPatch } from '../core/engine/typing'
+import { insertEnd, textPatch } from '../core/engine/typing'
 
 const languageCompartment = new Compartment()
 
@@ -156,17 +156,17 @@ export function CodeEditor({ content, path, typing, changedLines }: CodeEditorPr
     const current = view.state.doc.toString()
     if (current === content) return
 
-    view.dispatch({ changes: textPatch(current, content) })
-
-    if (typing) {
-      requestAnimationFrame(() => {
-        if (viewRef.current !== view) return
-        const scroller = view.scrollDOM
-        const distanceToBottom =
-          scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
-        if (distanceToBottom < 60) scroller.scrollTop = scroller.scrollHeight
-      })
+    const patch = textPatch(current, content)
+    if (!typing) {
+      view.dispatch({ changes: patch })
+      return
     }
+
+    const position = Math.min(insertEnd(patch), content.length)
+    view.dispatch({
+      changes: patch,
+      effects: EditorView.scrollIntoView(position, { y: 'nearest', yMargin: 24 }),
+    })
   }, [content, typing])
 
   useEffect(() => {

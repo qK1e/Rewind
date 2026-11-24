@@ -15,10 +15,16 @@ if (firstWriteIndex < 0) throw new Error('demo session is missing the Counter wr
 const firstWrite = demoReplay.steps[firstWriteIndex]
 const midTypingTime = Math.round(firstWrite.startMs + firstWrite.durationMs * 0.25)
 
+const ariaEditIndex = demoReplay.steps.findIndex((step) => step.event.id === 'demo-8')
+if (ariaEditIndex < 0) throw new Error('demo session is missing the aria-label edit step')
+const ariaEdit = demoReplay.steps[ariaEditIndex]
+const midAriaTypingTime = Math.round(ariaEdit.startMs + ariaEdit.durationMs * 0.6)
+
 async function seek(page: Page, timeMs: number) {
   await page.getByTestId('scrubber').evaluate((element, value) => {
     const input = element as HTMLInputElement
-    input.value = String(value)
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(input, String(value))
     input.dispatchEvent(new Event('input', { bubbles: true }))
   }, timeMs)
 }
@@ -90,4 +96,37 @@ test('types code progressively and honours playback speed', async ({ page }) => 
   const after = await page.locator('.cm-content').innerText()
   expect(after.length).toBeGreaterThan(before.length)
   await expect(page.getByTestId('speed-4')).toHaveClass(/is-active/)
+})
+
+test('scrolls a large file to the edit being typed', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 420 })
+  await page.goto('/?demo=1')
+
+  await expect(page.getByTestId('session-title')).toContainText('Demo', { timeout: 20_000 })
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+
+  await seek(page, 0)
+  await seek(page, firstWrite.startMs + firstWrite.durationMs)
+  await expect(page.locator('.cm-editor')).toBeVisible()
+  expect(await page.locator('.cm-scroller').evaluate((element) => element.scrollTop)).toBe(0)
+
+  await seek(page, midAriaTypingTime)
+  await expect(page.getByTestId('code-path')).toHaveText('src/Counter.tsx')
+  await expect(page.getByText('печатает…')).toBeVisible()
+  await expect
+    .poll(() => page.locator('.cm-scroller').evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(0)
+
+  const editVisible = await page.evaluate(() => {
+    const scroller = document.querySelector('.cm-scroller')
+    if (!scroller) return false
+    const viewport = scroller.getBoundingClientRect()
+    return Array.from(document.querySelectorAll('.cm-changed-line')).some((line) => {
+      const rect = line.getBoundingClientRect()
+      return rect.bottom > viewport.top && rect.top < viewport.bottom
+    })
+  })
+
+  expect(editVisible).toBe(true)
 })

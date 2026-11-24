@@ -39,6 +39,10 @@ export function textPatch(current: string, next: string): TextPatch {
   }
 }
 
+export function insertEnd(patch: TextPatch): number {
+  return patch.from + patch.insert.length
+}
+
 export function typedContent(before: string, after: string, fraction: number): string {
   const progress = clamp01(fraction)
   if (progress >= 1) return after
