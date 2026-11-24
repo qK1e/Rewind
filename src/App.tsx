@@ -12,6 +12,7 @@ import { SessionPicker } from './components/SessionPicker'
 import { TransportBar } from './components/TransportBar'
 import {
   activeStepIndex,
+  adjacentStepIndex,
   fileChangeIndices,
   filesAt,
   findChangeIndex,
@@ -38,6 +39,11 @@ const TerminalPanel = lazy(() =>
 )
 
 const NO_CHANGED_LINES: number[] = []
+const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable="true"], .cm-editor'
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(EDITABLE_SELECTOR) !== null
+}
 
 function changePosition(indices: readonly number[], activeIndex: number): ChangePosition | null {
   const position = indices.indexOf(activeIndex)
@@ -112,6 +118,16 @@ function App() {
   const activeIndex = replay ? activeStepIndex(replay.steps, player.time) : -1
   const activeStep = replay && activeIndex >= 0 ? replay.steps[activeIndex] : null
   const fraction = activeStep ? stepFraction(activeStep, player.time) : 0
+  const stepPosition =
+    replay && activeIndex >= 0
+      ? { current: activeIndex + 1, total: replay.steps.length }
+      : null
+  const previousStep = replay ? adjacentStepIndex(replay.steps, activeIndex, -1) : null
+  const nextStep = replay ? adjacentStepIndex(replay.steps, activeIndex, 1) : null
+  const activeIndexRef = useRef(activeIndex)
+  useEffect(() => {
+    activeIndexRef.current = activeIndex
+  }, [activeIndex])
 
   const files = useMemo(() => {
     if (!replay) return new Map<string, string>()
@@ -187,7 +203,7 @@ function App() {
   const previousSessionChange = findChangeIndex(sessionChanges, activeIndex, -1)
   const nextSessionChange = findChangeIndex(sessionChanges, activeIndex, 1)
 
-  const { pause, seek } = player
+  const { pause, seek, toggle } = player
   const jumpToChange = useCallback(
     (index: number | null, resetSelection: boolean) => {
       if (!replay || index === null) return
@@ -198,6 +214,43 @@ function App() {
     },
     [replay, pause, seek],
   )
+
+  const jumpToStep = useCallback(
+    (index: number | null) => {
+      if (!replay || index === null) return
+      pause()
+      seek(replay.steps[index].startMs)
+    },
+    [replay, pause, seek],
+  )
+
+  useEffect(() => {
+    if (!replay) return
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return
+      if (isEditableTarget(event.target)) return
+
+      if (event.code === 'Space') {
+        event.preventDefault()
+        toggle()
+        return
+      }
+
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+
+      const direction = event.key === 'ArrowLeft' ? -1 : 1
+      const index = adjacentStepIndex(replay.steps, activeIndexRef.current, direction)
+      if (index === null) return
+
+      event.preventDefault()
+      pause()
+      seek(replay.steps[index].startMs)
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [replay, pause, seek, toggle])
 
   return (
     <div className="app">
@@ -237,16 +290,27 @@ function App() {
         playing={player.playing}
         speed={player.speed}
         disabled={!replay}
+        stepPosition={stepPosition}
+        canPrevStep={previousStep !== null}
+        canNextStep={nextStep !== null}
         onToggle={player.toggle}
         onRestart={player.restart}
         onSeek={player.seek}
         onSpeed={player.setSpeed}
+        onPrevStep={() => jumpToStep(previousStep)}
+        onNextStep={() => jumpToStep(nextStep)}
       />
 
       {error ? <div className="error-banner">{error}</div> : null}
 
       <main className="workspace">
-        <ChatPanel steps={replay?.steps ?? []} activeIndex={activeIndex} time={player.time} />
+        <ChatPanel
+          steps={replay?.steps ?? []}
+          activeIndex={activeIndex}
+          time={player.time}
+          playing={player.playing}
+          onStepSelect={jumpToStep}
+        />
 
         <div className="center-column">
           <CodeViewer

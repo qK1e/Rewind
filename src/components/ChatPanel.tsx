@@ -9,9 +9,17 @@ interface ChatPanelProps {
   steps: ReplayStep[]
   activeIndex: number
   time: number
+  playing: boolean
+  onStepSelect: (index: number) => void
 }
 
-export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
+export function ChatPanel({
+  steps,
+  activeIndex,
+  time,
+  playing,
+  onStepSelect,
+}: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
   const outputRef = useRef<HTMLPreElement>(null)
@@ -43,6 +51,13 @@ export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
     if (output) outputStickRef.current = isNearBottom(output)
   }
 
+  const handleStepClick = (index: number) => {
+    if (index === activeIndex) return
+    stickRef.current = false
+    outputStickRef.current = false
+    onStepSelect(index)
+  }
+
   if (activeIndex < 0) {
     return (
       <div className="chat-panel">
@@ -58,12 +73,22 @@ export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
       <div className="chat-scroll" ref={scrollRef} onScroll={handleScroll} data-testid="chat-scroll">
         {steps.map((step, index) => {
           if (index > activeIndex) return null
-          const fraction = index === activeIndex ? stepFraction(step, time) : 1
           const event = step.event
+          const isActive = index === activeIndex
+          const rawFraction = isActive ? stepFraction(step, time) : 1
+          const fraction = isActive && rawFraction === 0 && !playing ? 1 : rawFraction
+          const selectStep = isActive ? undefined : () => handleStepClick(index)
+          const clickableClass = isActive ? '' : ' is-clickable'
+          const selectTitle = isActive ? undefined : 'Перейти к шагу'
 
           if (event.kind === 'user_message') {
             return (
-              <div key={event.id} className="bubble user">
+              <div
+                key={event.id}
+                className={`bubble user${isActive ? ' is-active' : ''}${clickableClass}`}
+                onClick={selectStep}
+                title={selectTitle}
+              >
                 <span className="bubble-label">Вы</span>
                 <p>{revealText(event.text, fraction)}</p>
               </div>
@@ -72,7 +97,12 @@ export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
 
           if (event.kind === 'assistant_message') {
             return (
-              <div key={event.id} className="bubble assistant">
+              <div
+                key={event.id}
+                className={`bubble assistant${isActive ? ' is-active' : ''}${clickableClass}`}
+                onClick={selectStep}
+                title={selectTitle}
+              >
                 <span className="bubble-label">Агент</span>
                 <p>{revealText(event.text, fraction)}</p>
               </div>
@@ -81,7 +111,12 @@ export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
 
           if (event.kind === 'reasoning') {
             return (
-              <div key={event.id} className="reasoning">
+              <div
+                key={event.id}
+                className={`reasoning${isActive ? ' is-active' : ''}${clickableClass}`}
+                onClick={selectStep}
+                title={selectTitle}
+              >
                 <span className="reasoning-label">размышление</span>
                 <p>{revealText(event.text, fraction)}</p>
               </div>
@@ -92,10 +127,14 @@ export function ChatPanel({ steps, activeIndex, time }: ChatPanelProps) {
 
           const info = describeTool(event.tool)
           const output = event.output ? revealText(event.output, fraction) : ''
-          const isActive = index === activeIndex
 
           return (
-            <div key={event.id} className={`tool-card${isActive ? ' is-active' : ''}`}>
+            <div
+              key={event.id}
+              className={`tool-card${isActive ? ' is-active' : ''}${clickableClass}`}
+              onClick={selectStep}
+              title={selectTitle}
+            >
               <div className="tool-head">
                 <span className="tool-label">{info.label}</span>
                 <span className="tool-target" title={info.target}>

@@ -20,6 +20,12 @@ if (ariaEditIndex < 0) throw new Error('demo session is missing the aria-label e
 const ariaEdit = demoReplay.steps[ariaEditIndex]
 const midAriaTypingTime = Math.round(ariaEdit.startMs + ariaEdit.durationMs * 0.6)
 
+const reasoningIndex = demoReplay.steps.findIndex((step) => step.event.kind === 'reasoning')
+if (reasoningIndex < 0) throw new Error('demo session is missing the reasoning step')
+const reasoning = demoReplay.steps[reasoningIndex]
+const midReasoningTime = Math.round(reasoning.startMs + reasoning.durationMs * 0.5)
+const nextAfterReasoning = demoReplay.steps[reasoningIndex + 1]
+
 async function seek(page: Page, timeMs: number) {
   await page.getByTestId('scrubber').evaluate((element, value) => {
     const input = element as HTMLInputElement
@@ -96,6 +102,23 @@ test('types code progressively and honours playback speed', async ({ page }) => 
   const after = await page.locator('.cm-content').innerText()
   expect(after.length).toBeGreaterThan(before.length)
   await expect(page.getByTestId('speed-4')).toHaveClass(/is-active/)
+})
+
+test('highlights the active reasoning block', async ({ page }) => {
+  await page.goto('/?demo=1')
+  await expect(page.getByTestId('session-title')).toContainText('Demo', {
+    timeout: 20_000,
+  })
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+
+  await seek(page, midReasoningTime)
+  const activeReasoning = page.locator('.reasoning.is-active')
+  await expect(activeReasoning).toHaveCount(1)
+  await expect(activeReasoning).toContainText('Нужно добавить проп')
+
+  await seek(page, nextAfterReasoning.startMs)
+  await expect(page.locator('.reasoning.is-active')).toHaveCount(0)
 })
 
 test('scrolls a large file to the edit being typed', async ({ page }) => {

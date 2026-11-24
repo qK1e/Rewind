@@ -263,6 +263,23 @@
   padding: 8px 10px;
   background: #131a24;
   border: 1px solid var(--border-soft);
+  transition: border-color 0.15s ease;
+}
+
+.bubble.is-clickable,
+.reasoning.is-clickable,
+.tool-card.is-clickable {
+  cursor: pointer;
+}
+
+.bubble.is-clickable:hover {
+  border-color: var(--accent-soft);
+}
+
+.reasoning.is-clickable:hover {
+  border-left-color: var(--accent);
+  background: rgba(88, 166, 255, 0.06);
+  color: var(--text);
 }
 
 .bubble p {
@@ -275,6 +292,10 @@
 .bubble.user {
   background: #101a2b;
   border-color: #1b2c47;
+}
+
+.bubble.is-active {
+  border-color: var(--accent-soft);
 }
 
 .bubble-label {
@@ -293,6 +314,13 @@
   padding: 4px 10px;
   color: var(--text-dim);
   font-style: italic;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.reasoning.is-active {
+  border-left-color: var(--accent);
+  background: rgba(88, 166, 255, 0.06);
+  color: var(--text);
 }
 
 .reasoning p {
@@ -319,6 +347,10 @@
 
 .tool-card.is-active {
   border-color: var(--accent-soft);
+}
+
+.tool-card.is-clickable:hover {
+  border-color: var(--text-faint);
 }
 
 .tool-head {

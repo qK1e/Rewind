@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   activeStepIndex,
+  adjacentStepIndex,
   buildReplay,
   fileChangeIndices,
   filesAt,
@@ -170,6 +171,29 @@ describe('file change helpers', () => {
 
     expect(sessionChangeIndices(replay.steps)).toEqual([1])
     expect(fileChangeIndices(replay.steps, 'src/existing.ts')).toEqual([1])
+  })
+})
+
+describe('adjacentStepIndex', () => {
+  const steps = ['a', 'b', 'c']
+
+  it('moves between neighbouring steps', () => {
+    expect(adjacentStepIndex(steps, 1, 1)).toBe(2)
+    expect(adjacentStepIndex(steps, 1, -1)).toBe(0)
+  })
+
+  it('starts from the first step when no step is active', () => {
+    expect(adjacentStepIndex(steps, -1, 1)).toBe(0)
+    expect(adjacentStepIndex(steps, -1, -1)).toBeNull()
+  })
+
+  it('returns null at the boundaries', () => {
+    expect(adjacentStepIndex(steps, 0, -1)).toBeNull()
+    expect(adjacentStepIndex(steps, 2, 1)).toBeNull()
+  })
+
+  it('returns null for an empty step list', () => {
+    expect(adjacentStepIndex([], -1, 1)).toBeNull()
   })
 })
 

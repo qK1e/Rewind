@@ -1,18 +1,32 @@
 import { formatTime } from '../lib/format'
 
+export interface StepPosition {
+  current: number
+  total: number
+}
+
 interface TransportBarProps {
   time: number
   totalMs: number
   playing: boolean
   speed: number
   disabled: boolean
+  stepPosition: StepPosition | null
+  canPrevStep: boolean
+  canNextStep: boolean
   onToggle: () => void
   onRestart: () => void
   onSeek: (value: number) => void
   onSpeed: (value: number) => void
+  onPrevStep: () => void
+  onNextStep: () => void
 }
 
 const SPEEDS = [0.5, 1, 2, 4]
+
+function stepLabel(position: StepPosition | null): string {
+  return position ? `${position.current}/${position.total}` : '–/–'
+}
 
 export function TransportBar({
   time,
@@ -20,10 +34,15 @@ export function TransportBar({
   playing,
   speed,
   disabled,
+  stepPosition,
+  canPrevStep,
+  canNextStep,
   onToggle,
   onRestart,
   onSeek,
   onSpeed,
+  onPrevStep,
+  onNextStep,
 }: TransportBarProps) {
   return (
     <div className={`transport${disabled ? ' is-disabled' : ''}`}>
@@ -57,6 +76,35 @@ export function TransportBar({
         aria-label="Таймлайн"
       />
       <span className="timecode dim">{formatTime(totalMs)}</span>
+
+      <div className="change-nav" role="group" aria-label="Навигация по шагам">
+        <span className="change-nav-label">шаг</span>
+        <button
+          type="button"
+          className="nav-button"
+          onClick={onPrevStep}
+          disabled={disabled || !canPrevStep}
+          title="Предыдущий шаг (←)"
+          aria-keyshortcuts="ArrowLeft"
+          data-testid="step-prev"
+        >
+          ‹
+        </button>
+        <span className="change-counter" data-testid="step-position">
+          {stepLabel(stepPosition)}
+        </span>
+        <button
+          type="button"
+          className="nav-button"
+          onClick={onNextStep}
+          disabled={disabled || !canNextStep}
+          title="Следующий шаг (→)"
+          aria-keyshortcuts="ArrowRight"
+          data-testid="step-next"
+        >
+          ›
+        </button>
+      </div>
 
       <div className="speeds">
         {SPEEDS.map((value) => (

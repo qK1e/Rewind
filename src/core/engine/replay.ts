@@ -144,3 +144,13 @@ export function findChangeIndex(
   }
   return null
 }
+
+export function adjacentStepIndex(
+  steps: readonly unknown[],
+  activeIndex: number,
+  direction: -1 | 1,
+): number | null {
+  const next = activeIndex + direction
+  if (next < 0 || next >= steps.length) return null
+  return next
+}
