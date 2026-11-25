@@ -34,6 +34,15 @@ export function describeTool(tool: ToolCall, patches?: ToolPatch[]): ToolInfo {
         detail: `${tool.edits.length} edit(s)`,
         touchesFiles: true,
       }
+    case 'notebook_edit': {
+      const cell = tool.cellId ? `cell ${tool.cellId}` : tool.cellType
+      return {
+        label: 'notebook',
+        target: tool.path,
+        detail: [cell, tool.editMode].filter(Boolean).join(' · '),
+        touchesFiles: true,
+      }
+    }
     case 'bash':
       return { label: 'bash', target: tool.command, detail: tool.workdir, touchesFiles: false }
     case 'read_file':

@@ -3,6 +3,7 @@ import type { ReplayStep } from '../core/engine/replay'
 import { isConsoleStep, revealFraction } from '../core/engine/replay'
 import { revealText } from '../core/engine/typing'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
+import { buildUnifiedDiff } from '../lib/diff'
 import { describeTool } from '../lib/toolInfo'
 
 interface ChatPanelProps {
@@ -143,6 +144,18 @@ export function ChatPanel({
 
           const info = describeTool(event.tool, event.patchChanges)
           const output = event.output ? revealText(event.output, fraction) : ''
+          const cellDiff =
+            event.tool.name === 'notebook_edit' &&
+            (event.tool.oldSource !== undefined || event.tool.newSource !== undefined)
+              ? revealText(
+                  buildUnifiedDiff(
+                    `${event.tool.path}#${event.tool.cellId ?? 'cell'}`,
+                    event.tool.oldSource ?? '',
+                    event.tool.newSource ?? '',
+                  ),
+                  fraction,
+                )
+              : ''
 
           return (
             <div
@@ -164,6 +177,7 @@ export function ChatPanel({
                 </span>
               </div>
               {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
+              {cellDiff ? <pre className="tool-output tool-cell-diff">{cellDiff}</pre> : null}
               {output ? (
                 <pre
                   className="tool-output"

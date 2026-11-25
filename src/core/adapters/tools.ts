@@ -1,4 +1,5 @@
 import {
+  asNotebookEditMode,
   asOptionalString,
   asString,
   isRecord,
@@ -63,6 +64,18 @@ export function mapTool(name: string, rawInput: unknown): ToolCall {
       name: 'multi_edit',
       path: asString(pick(input, 'filePath', 'file_path', 'path')),
       edits: parseEdits(pick(input, 'edits')),
+    }
+  }
+
+  if (tool === 'notebookedit' || tool === 'notebook_edit') {
+    return {
+      name: 'notebook_edit',
+      path: asString(pick(input, 'notebook_path', 'notebookPath', 'path', 'filePath', 'file_path')),
+      cellId: pickString(input, 'cell_id', 'cellId'),
+      cellType: pickString(input, 'cell_type', 'cellType'),
+      editMode: asNotebookEditMode(pick(input, 'edit_mode', 'editMode')),
+      newSource: pickString(input, 'new_source', 'newSource'),
+      oldSource: pickString(input, 'old_source', 'oldSource'),
     }
   }
 

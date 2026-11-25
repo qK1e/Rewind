@@ -190,7 +190,17 @@ export function revealFraction(step: ScheduledStep, timeMs: number): number {
 export function isFileChange(step: ReplayStep): boolean {
   const patched =
     step.event.kind === 'tool' && (step.event.patchChanges?.length ?? 0) > 0
-  return (step.fsDelta?.files.length ?? 0) > 0 || step.fs !== null || patched
+  return (
+    (step.fsDelta?.files.length ?? 0) > 0 || step.fs !== null || patched || hasCellChange(step)
+  )
+}
+
+function hasCellChange(step: ReplayStep): boolean {
+  return (
+    step.event.kind === 'tool' &&
+    step.event.tool.name === 'notebook_edit' &&
+    (step.event.tool.oldSource !== undefined || step.event.tool.newSource !== undefined)
+  )
 }
 
 export function fileChangeIndices(steps: ReplayStep[], path: string | null): number[] {
@@ -203,7 +213,12 @@ export function fileChangeIndices(steps: ReplayStep[], path: string | null): num
       step.event.kind === 'tool' &&
       (step.event.patchChanges?.some((change) => normalizePath(change.path) === target) ?? false)
     const fsHit = step.fs !== null && normalizePath(step.fs.path) === target
-    if (deltaHit || patchHit || fsHit) indices.push(index)
+    const notebookHit =
+      step.event.kind === 'tool' &&
+      step.event.tool.name === 'notebook_edit' &&
+      normalizePath(step.event.tool.path) === target &&
+      (step.event.tool.oldSource !== undefined || step.event.tool.newSource !== undefined)
+    if (deltaHit || patchHit || fsHit || notebookHit) indices.push(index)
   })
   return indices
 }

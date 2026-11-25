@@ -1,4 +1,5 @@
 import {
+  asNotebookEditMode,
   asNumber,
   asOptionalString,
   asString,
@@ -49,6 +50,16 @@ function coerceTool(value: unknown): ToolCall {
         name: 'multi_edit',
         path: asString(value.path),
         edits: coerceEdits(value.edits),
+      }
+    case 'notebook_edit':
+      return {
+        name: 'notebook_edit',
+        path: asString(value.path),
+        cellId: asOptionalString(value.cellId),
+        cellType: asOptionalString(value.cellType),
+        editMode: asNotebookEditMode(value.editMode),
+        newSource: asOptionalString(value.newSource),
+        oldSource: asOptionalString(value.oldSource),
       }
     case 'bash':
       return {

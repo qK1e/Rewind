@@ -197,6 +197,282 @@ describe('buildClaudeDeltas', () => {
   })
 })
 
+describe('Claude Bash reconstruction', () => {
+  function bash(callId: string, command: string, result: unknown, isError = false) {
+    return [
+      claudeToolUse(callId, 'Bash', { command }),
+      claudeToolResult(callId, result, { isError }),
+    ]
+  }
+
+  it('deletes a known file from rm and forgets its content', () => {
+    const records = [
+      claudeUser('rm'),
+      claudeToolUse('write-1', 'Write', { file_path: 'notes.txt', content: 'a\n' }),
+      claudeToolResult('write-1', { type: 'create', content: 'a\n', originalFile: null }),
+      ...bash('rm-1', 'rm notes.txt', { stdout: '', stderr: '', interrupted: false }),
+      claudeToolUse('write-2', 'Write', { file_path: 'notes.txt', content: 'b\n' }),
+      claudeToolResult('write-2', { type: 'create', content: 'b\n', originalFile: null }),
+    ]
+
+    const { deltas } = build(records)
+    expect(deltas.map((delta) => delta.files[0].kind)).toEqual(['create', 'delete', 'create'])
+    expect(deltas[1].files[0]).toEqual({
+      path: '/work/app/notes.txt',
+      kind: 'delete',
+      before: 'a\n',
+      after: null,
+    })
+    expect(deltas[2].files[0].before).toBeNull()
+  })
+
+  it('does not delete a file with unknown content', () => {
+    const records = [
+      claudeUser('rm unknown'),
+      ...bash('rm-1', 'rm build.log', { stdout: '', stderr: '', interrupted: false }),
+    ]
+    expect(build(records).deltas).toEqual([])
+  })
+
+  it('reconstructs a move as delete plus create', () => {
+    const records = [
+      claudeUser('mv'),
+      claudeToolUse('write-1', 'Write', { file_path: 'a.ts', content: 'export const a = 1\n' }),
+      claudeToolResult('write-1', {
+        type: 'create',
+        content: 'export const a = 1\n',
+        originalFile: null,
+      }),
+      ...bash('mv-1', 'git mv a.ts b.ts', { stdout: '', stderr: '', interrupted: false }),
+    ]
+
+    const { deltas } = build(records)
+    expect(deltas).toHaveLength(2)
+    expect(deltas[1].files).toEqual([
+      { path: '/work/app/a.ts', kind: 'delete', before: 'export const a = 1\n', after: null },
+      { path: '/work/app/b.ts', kind: 'create', before: null, after: 'export const a = 1\n' },
+    ])
+  })
+
+  it('creates and modifies files from heredoc writes', () => {
+    const created = build([
+      claudeUser('heredoc create'),
+      ...bash('write-1', "cat > notes.md <<'EOF'\n# Notes\nEOF", {
+        stdout: '',
+        stderr: '',
+        interrupted: false,
+      }),
+    ])
+    expect(created.deltas).toHaveLength(1)
+    expect(created.deltas[0].files[0]).toEqual({
+      path: '/work/app/notes.md',
+      kind: 'create',
+      before: null,
+      after: '# Notes\n',
+    })
+
+    const modified = build([
+      claudeUser('heredoc modify'),
+      claudeToolUse('write-1', 'Write', { file_path: 'notes.md', content: 'old\n' }),
+      claudeToolResult('write-1', { type: 'create', content: 'old\n', originalFile: null }),
+      ...bash('write-2', 'cat > notes.md << EOF\nnew\nEOF', {
+        stdout: '',
+        stderr: '',
+        interrupted: false,
+      }),
+    ])
+    expect(modified.deltas).toHaveLength(2)
+    expect(modified.deltas[1].files[0]).toMatchObject({
+      path: '/work/app/notes.md',
+      kind: 'modify',
+      before: 'old\n',
+      after: 'new\n',
+    })
+  })
+
+  it('skips errored, interrupted, unrecognized and resultless commands', () => {
+    expect(
+      build([
+        claudeUser('failed'),
+        claudeToolUse('write-1', 'Write', { file_path: 'notes.txt', content: 'a\n' }),
+        claudeToolResult('write-1', { type: 'create', content: 'a\n', originalFile: null }),
+        ...bash('rm-1', 'rm notes.txt', { stdout: '', stderr: 'missing' }, true),
+      ]).deltas,
+    ).toHaveLength(1)
+
+    expect(
+      build([
+        claudeUser('interrupted'),
+        claudeToolUse('write-1', 'Write', { file_path: 'notes.txt', content: 'a\n' }),
+        claudeToolResult('write-1', { type: 'create', content: 'a\n', originalFile: null }),
+        ...bash('rm-1', 'rm notes.txt', { stdout: '', interrupted: true }),
+      ]).deltas,
+    ).toHaveLength(1)
+
+    expect(
+      build([
+        claudeUser('sed'),
+        ...bash('sed-1', "sed -i 's/a/b/' src/app.ts", { stdout: '' }),
+      ]).deltas,
+    ).toEqual([])
+
+    expect(
+      build([
+        claudeUser('no result'),
+        claudeToolUse('rm-1', 'Bash', { command: 'rm notes.txt' }),
+        claudeToolResult('rm-1', undefined),
+      ]).deltas,
+    ).toEqual([])
+  })
+})
+
+describe('Claude NotebookEdit reconstruction', () => {
+  const notebookText = (source: string, indent = '  ') =>
+    `${JSON.stringify(
+      {
+        cells: [{ cell_type: 'markdown', id: 'cell-1', metadata: {}, source: [source] }],
+        metadata: {},
+        nbformat: 4,
+        nbformat_minor: 5,
+      },
+      null,
+      indent,
+    )}\n`
+
+  function seedNotebook(content: string) {
+    return [
+      claudeToolUse('write-1', 'Write', { file_path: 'analysis.ipynb', content }),
+      claudeToolResult('write-1', { type: 'create', content, originalFile: null }),
+    ]
+  }
+
+  it('patches a replaced cell in a known notebook', () => {
+    const records = [
+      claudeUser('notebook'),
+      ...seedNotebook(notebookText('old line')),
+      claudeToolUse('nb-1', 'NotebookEdit', {
+        notebook_path: 'analysis.ipynb',
+        cell_id: 'cell-1',
+        cell_type: 'markdown',
+        edit_mode: 'replace',
+        new_source: 'new line',
+      }),
+      claudeToolResult('nb-1', { old_source: 'old line', new_source: 'new line' }),
+    ]
+
+    const { session, deltas } = build(records)
+    expect(deltas).toHaveLength(2)
+    const file = deltas[1].files[0]
+    expect(file.kind).toBe('modify')
+    expect(file.path).toBe('/work/app/analysis.ipynb')
+    expect(file.before).toBe(notebookText('old line'))
+    expect(file.after?.endsWith('\n')).toBe(true)
+    expect(JSON.parse(file.after ?? '').cells[0].source).toEqual(['new line'])
+
+    const tool = session.events.find(
+      (event) => event.kind === 'tool' && event.callId === 'nb-1',
+    )
+    expect(tool?.kind === 'tool' && tool.tool).toMatchObject({
+      name: 'notebook_edit',
+      oldSource: 'old line',
+      newSource: 'new line',
+    })
+  })
+
+  it('keeps the original indentation of the notebook', () => {
+    const records = [
+      claudeUser('notebook tabs'),
+      ...seedNotebook(notebookText('old', '\t')),
+      claudeToolUse('nb-1', 'NotebookEdit', {
+        notebook_path: 'analysis.ipynb',
+        cell_id: 'cell-1',
+        edit_mode: 'replace',
+        new_source: 'new',
+      }),
+      claudeToolResult('nb-1', { old_source: 'old', new_source: 'new' }),
+    ]
+
+    const after = build(records).deltas[1].files[0].after ?? ''
+    expect(after).toContain('\n\t"cells"')
+  })
+
+  it('leaves an unknown notebook without a file delta', () => {
+    const records = [
+      claudeUser('unknown notebook'),
+      claudeToolUse('nb-1', 'NotebookEdit', {
+        notebook_path: 'analysis.ipynb',
+        cell_id: 'cell-1',
+        edit_mode: 'replace',
+        new_source: 'new line',
+      }),
+      claudeToolResult('nb-1', { old_source: 'old line', new_source: 'new line' }),
+    ]
+
+    const { session, deltas } = build(records)
+    expect(deltas).toEqual([])
+    const tool = session.events.find(
+      (event) => event.kind === 'tool' && event.callId === 'nb-1',
+    )
+    expect(tool?.kind === 'tool' && tool.tool).toMatchObject({
+      oldSource: 'old line',
+      newSource: 'new line',
+    })
+  })
+
+  it('does not patch a notebook for delete, insert, missing cells or invalid json', () => {
+    const deleted = build([
+      claudeUser('delete cell'),
+      ...seedNotebook(notebookText('old')),
+      claudeToolUse('nb-1', 'NotebookEdit', {
+        notebook_path: 'analysis.ipynb',
+        cell_id: 'cell-1',
+        edit_mode: 'delete',
+      }),
+      claudeToolResult('nb-1', { old_source: 'old' }),
+    ])
+    expect(deleted.deltas).toHaveLength(1)
+
+    const inserted = build([
+      claudeUser('insert cell'),
+      ...seedNotebook(notebookText('old')),
+      claudeToolUse('nb-1', 'NotebookEdit', {
+        notebook_path: 'analysis.ipynb',
+        cell_id: 'cell-1',
+        edit_mode: 'insert',
+        new_source: 'new',
+      }),
+      claudeToolResult('nb-1', {}),
+    ])
+    expect(inserted.deltas).toHaveLength(1)
+
+    const missing = build([
+      claudeUser('missing cell'),
+      ...seedNotebook(notebookText('old')),
+      claudeToolUse('nb-1', 'NotebookEdit', {
+        notebook_path: 'analysis.ipynb',
+        cell_id: 'other',
+        edit_mode: 'replace',
+        new_source: 'new',
+      }),
+      claudeToolResult('nb-1', {}),
+    ])
+    expect(missing.deltas).toHaveLength(1)
+
+    const invalid = build([
+      claudeUser('invalid json'),
+      ...seedNotebook('not json'),
+      claudeToolUse('nb-1', 'NotebookEdit', {
+        notebook_path: 'analysis.ipynb',
+        cell_id: 'cell-1',
+        edit_mode: 'replace',
+        new_source: 'new',
+      }),
+      claudeToolResult('nb-1', {}),
+    ])
+    expect(invalid.deltas).toHaveLength(1)
+  })
+})
+
 describe('Claude replay integration', () => {
   const records = [
     claudeUser('update the app'),

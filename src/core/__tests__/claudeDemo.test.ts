@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createClaudeDemoSession } from '../demo/claudeDemo'
+import { createClaudeDemoSession, analysisAfter, analysisBefore } from '../demo/claudeDemo'
 import { buildReplay, sessionChangeIndices } from '../engine/replay'
 
 describe('Claude demo session', () => {
@@ -14,6 +14,7 @@ describe('Claude demo session', () => {
       'modify',
       'modify',
       'create',
+      'delete',
     ])
   })
 
@@ -28,11 +29,36 @@ describe('Claude demo session', () => {
 
   it('contains all edit kinds in change navigation', () => {
     const changed = sessionChangeIndices(replay.steps)
-    expect(changed).toHaveLength(3)
+    expect(changed).toHaveLength(5)
     const names = changed.map((index) => replay.steps[index].event).flatMap((event) =>
       event.kind === 'tool' ? [event.tool.name] : [],
     )
-    expect(names).toEqual(['edit_file', 'multi_edit', 'write_file'])
+    expect(names).toEqual(['edit_file', 'multi_edit', 'write_file', 'bash', 'notebook_edit'])
+  })
+
+  it('removes the snapshot deleted from Bash', () => {
+    const snapshot = replay.steps.find(
+      (step) => step.event.kind === 'tool' && step.event.callId === 'cd-rm',
+    )
+    expect(snapshot?.fsDelta?.files[0]).toMatchObject({
+      path: 'C:/work/claude-demo/src/Counter.snapshot.tsx',
+      kind: 'delete',
+    })
+    expect(finalFiles.has('C:/work/claude-demo/src/Counter.snapshot.tsx')).toBe(false)
+  })
+
+  it('keeps the NotebookEdit cell sources', () => {
+    const notebook = replay.steps.find(
+      (step) => step.event.kind === 'tool' && step.event.callId === 'cd-notebook',
+    )
+    expect(notebook?.event.kind === 'tool' && notebook.event.tool).toMatchObject({
+      name: 'notebook_edit',
+      path: 'C:/work/claude-demo/notebooks/analysis.ipynb',
+      cellId: 'cell-analysis',
+      editMode: 'replace',
+      oldSource: analysisBefore,
+      newSource: analysisAfter,
+    })
   })
 
   it('ends with the edited component and the new test', () => {
