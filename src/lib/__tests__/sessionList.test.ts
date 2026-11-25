@@ -106,6 +106,44 @@ describe('sessionList', () => {
     ).toEqual([opencode, claude])
   })
 
+  it('hides subagent sessions unless explicitly requested', () => {
+    const child = session({
+      id: 'child-rollout',
+      source: 'codex',
+      title: 'writer task',
+      origin: { platform: 'windows' },
+      agent: {
+        threadId: 'child-thread',
+        parentThreadId: 'root-thread',
+        path: '/root/writer',
+      },
+    })
+    const sessions = [codexWindows, child]
+
+    expect(
+      filterSessions(sessions, { query: '', source: 'all', environment: 'all' }),
+    ).toEqual([codexWindows])
+    expect(
+      filterSessions(sessions, {
+        query: '',
+        source: 'all',
+        environment: 'all',
+        includeSubagents: true,
+      }),
+    ).toHaveLength(2)
+    expect(
+      sourceCounts(sessions, { query: '', source: 'all', environment: 'all' }),
+    ).toMatchObject({ codex: 1 })
+    expect(
+      sourceCounts(sessions, {
+        query: '',
+        source: 'all',
+        environment: 'all',
+        includeSubagents: true,
+      }),
+    ).toMatchObject({ codex: 2 })
+  })
+
   it('labels origins and environments', () => {
     expect(environmentKey(opencode)).toBe('local')
     expect(environmentKey(codexWindows)).toBe('windows')

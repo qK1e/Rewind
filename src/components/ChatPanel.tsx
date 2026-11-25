@@ -84,15 +84,20 @@ export function ChatPanel({
           const clickableClass = isActive ? '' : ' is-clickable'
           const selectTitle = isActive ? undefined : 'Перейти к шагу'
 
+          const agent = event.agent?.path ?? null
+
           if (event.kind === 'user_message') {
             return (
               <div
                 key={event.id}
-                className={`bubble user${isActive ? ' is-active' : ''}${clickableClass}`}
+                className={`bubble user${isActive ? ' is-active' : ''}${clickableClass}${
+                  agent ? ' is-subagent' : ''
+                }`}
                 onClick={selectStep}
                 title={selectTitle}
               >
-                <span className="bubble-label">Вы</span>
+                <span className="bubble-label">{agent ? 'Задача' : 'Вы'}</span>
+                {agent ? <span className="agent-badge">{agent}</span> : null}
                 <p>{revealText(event.text, fraction)}</p>
               </div>
             )
@@ -102,11 +107,14 @@ export function ChatPanel({
             return (
               <div
                 key={event.id}
-                className={`bubble assistant${isActive ? ' is-active' : ''}${clickableClass}`}
+                className={`bubble assistant${isActive ? ' is-active' : ''}${clickableClass}${
+                  agent ? ' is-subagent' : ''
+                }`}
                 onClick={selectStep}
                 title={selectTitle}
               >
                 <span className="bubble-label">Агент</span>
+                {agent ? <span className="agent-badge">{agent}</span> : null}
                 <p>{revealText(event.text, fraction)}</p>
               </div>
             )
@@ -116,11 +124,14 @@ export function ChatPanel({
             return (
               <div
                 key={event.id}
-                className={`reasoning${isActive ? ' is-active' : ''}${clickableClass}`}
+                className={`reasoning${isActive ? ' is-active' : ''}${clickableClass}${
+                  agent ? ' is-subagent' : ''
+                }`}
                 onClick={selectStep}
                 title={selectTitle}
               >
                 <span className="reasoning-label">размышление</span>
+                {agent ? <span className="agent-badge">{agent}</span> : null}
                 <p>{revealText(event.text, fraction)}</p>
               </div>
             )
@@ -128,18 +139,21 @@ export function ChatPanel({
 
           if (event.kind !== 'tool') return null
 
-          const info = describeTool(event.tool)
+          const info = describeTool(event.tool, event.patchChanges)
           const output = event.output ? revealText(event.output, fraction) : ''
 
           return (
             <div
               key={event.id}
-              className={`tool-card${isActive ? ' is-active' : ''}${clickableClass}`}
+              className={`tool-card${isActive ? ' is-active' : ''}${clickableClass}${
+                agent ? ' is-subagent' : ''
+              }`}
               onClick={selectStep}
               title={selectTitle}
             >
               <div className="tool-head">
                 <span className="tool-label">{info.label}</span>
+                {agent ? <span className="agent-badge">{agent}</span> : null}
                 <span className="tool-target" title={info.target}>
                   {info.target}
                 </span>

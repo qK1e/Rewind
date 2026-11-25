@@ -4,9 +4,11 @@ import {
   isRecord,
   SESSION_FORMAT_VERSION,
   type Session,
+  type SessionAgent,
   type SessionEvent,
   type ToolCall,
   type ToolEvent,
+  type ToolPatch,
 } from '../model'
 import { mapTool } from './tools'
 import { resolveSessionPath } from './opencode'
@@ -145,12 +147,85 @@ export function parseCodexTranscript(text: string, fallbackId = 'codex-session')
   return buildCodexSession(parseCodexRecords(text), fallbackId)
 }
 
+function commandText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value)) return ''
+  const parts = value.filter((part): part is string => typeof part === 'string')
+  if (parts.length >= 3 && /(?:^|[\\/])(?:ba|z|da)?sh(?:\.exe)?$/i.test(parts[0])) {
+    const flag = parts[1]
+    if (flag === '-lc' || flag === '-c' || flag === '/c' || flag === '-Command') {
+      return parts.slice(2).join(' ')
+    }
+  }
+  return parts.join(' ')
+}
+
+function fileUriPath(value: string): string | undefined {
+  if (!value) return undefined
+  const withoutScheme = value.startsWith('file://') ? value.slice('file://'.length) : value
+  return /^\/[A-Za-z]:\//.test(withoutScheme) ? withoutScheme.slice(1) : withoutScheme
+}
+
+function durationMs(value: unknown): number | undefined {
+  if (!isRecord(value)) return undefined
+  const secs = typeof value.secs === 'number' ? value.secs : 0
+  const nanos = typeof value.nanos === 'number' ? value.nanos : 0
+  return Math.round(secs * 1000 + nanos / 1_000_000)
+}
+
+function patchKind(value: string): ToolPatch['kind'] {
+  if (value === 'add') return 'create'
+  if (value === 'delete') return 'delete'
+  return 'modify'
+}
+
+function agentFromSource(value: unknown, threadId: string): SessionAgent | undefined {
+  if (!isRecord(value) || !isRecord(value.subagent)) return undefined
+  const spawn = isRecord(value.subagent.thread_spawn) ? value.subagent.thread_spawn : null
+  if (!spawn) return undefined
+  return {
+    threadId,
+    parentThreadId: asOptionalString(spawn.parent_thread_id),
+    depth: typeof spawn.depth === 'number' ? spawn.depth : undefined,
+    path: asOptionalString(spawn.agent_path),
+    nickname: asOptionalString(spawn.agent_nickname),
+    role: asOptionalString(spawn.agent_role),
+  }
+}
+
+function collectAgentStatuses(records: unknown[]): Map<string, string> {
+  const statuses = new Map<string, string>()
+  for (const record of records) {
+    if (!isRecord(record) || asString(record.type) !== 'response_item') continue
+    const payload = isRecord(record.payload) ? record.payload : {}
+    if (asString(payload.type) !== 'function_call_output') continue
+    const parsed =
+      typeof payload.output === 'string' ? parseArguments(payload.output) : payload.output
+    if (!isRecord(parsed) || !Array.isArray(parsed.agents)) continue
+    for (const agent of parsed.agents) {
+      if (!isRecord(agent)) continue
+      const name = asOptionalString(agent.agent_name)
+      const status = agent.agent_status
+      if (!name || !isRecord(status)) continue
+      const completed = asOptionalString(status.completed)
+      if (completed) statuses.set(name, completed)
+    }
+  }
+  return statuses
+}
+
 export function buildCodexSession(records: unknown[], fallbackId = 'codex-session'): Session {
   const events: SessionEvent[] = []
   const pending = new Map<string, ToolEvent>()
+  const seenCallIds = new Set<string>()
+  const agentStatuses = collectAgentStatuses(records)
   let sessionId = fallbackId
+  let threadId: string | undefined
+  let threadSource: string | undefined
+  let agent: SessionAgent | undefined
   let directory: string | undefined
   let createdAt: number | undefined
+  let metaSeen = false
   let lastTs = 0
 
   records.forEach((record, index) => {
@@ -164,11 +239,164 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
     const payloadType = asString(payload.type)
 
     if (type === 'session_meta') {
+      // Subagent rollouts can embed a second session_meta for the parent thread
+      // (forked context). Only the first record describes this rollout.
+      if (metaSeen) return
+      metaSeen = true
       const id = asOptionalString(payload.id) ?? asOptionalString(payload.session_id)
-      if (id) sessionId = id
+      if (id) {
+        sessionId = id
+        threadId = id
+      }
       const cwd = asOptionalString(payload.cwd)
       if (cwd) directory = cwd
+      threadSource = asOptionalString(payload.thread_source)
+      agent = agentFromSource(payload.source, threadId ?? sessionId) ?? agent
       createdAt ??= parseTimestamp(payload.timestamp, ts)
+      return
+    }
+
+    if (type === 'event_msg' && payloadType === 'item_completed') {
+      const item = isRecord(payload.item) ? payload.item : {}
+      const itemType = asString(item.type)
+
+      if (itemType === 'CommandExecution') {
+        const callId = asString(item.id, `${recordId}:command`)
+        const command = commandText(item.command)
+        if (!command) return
+        const exitCode = typeof item.exit_code === 'number' ? item.exit_code : undefined
+        const isError = asString(item.status, 'completed') !== 'completed' ||
+          (exitCode !== undefined && exitCode !== 0)
+        const event: ToolEvent = {
+          kind: 'tool',
+          id: `${recordId}:command`,
+          ts,
+          callId,
+          tool: {
+            name: 'bash',
+            command,
+            workdir: fileUriPath(asString(item.cwd)) ?? directory,
+          },
+          status: isError ? 'error' : 'completed',
+          output: asString(item.aggregated_output),
+          isError,
+          durationMs: durationMs(item.duration),
+        }
+        seenCallIds.add(callId)
+        pending.set(callId, event)
+        events.push(event)
+        return
+      }
+
+      if (itemType === 'FileChange') {
+        const changes = isRecord(item.changes) ? item.changes : {}
+        const patchChanges: ToolPatch[] = []
+        for (const [path, change] of Object.entries(changes)) {
+          if (!isRecord(change)) continue
+          const diff = asString(change.unified_diff)
+          patchChanges.push({
+            path: normalizePath(path),
+            diff,
+            kind: patchKind(asString(change.type)),
+            movePath: asOptionalString(change.move_path),
+          })
+        }
+        if (patchChanges.length === 0) return
+        const callId = asString(item.id, `${recordId}:file-change`)
+        const patch = patchChanges.map((change) => change.diff).filter(Boolean).join('\n')
+        const status = asString(item.status, 'completed')
+        const output = [asString(item.stdout), asString(item.stderr)].filter(Boolean).join('\n')
+        const event: ToolEvent = {
+          kind: 'tool',
+          id: `${recordId}:file-change`,
+          ts,
+          callId,
+          tool: { name: 'other', rawTool: 'apply_patch', raw: patch },
+          status: status === 'completed' ? 'completed' : 'error',
+          output,
+          patch,
+          patchChanges,
+          isError: status !== 'completed',
+          durationMs: durationMs(item.duration),
+        }
+        seenCallIds.add(callId)
+        pending.set(callId, event)
+        events.push(event)
+        return
+      }
+
+      if (itemType === 'SubAgentActivity') {
+        const agentThreadId = asString(item.agent_thread_id)
+        const agentPath = asOptionalString(item.agent_path)
+        const activityKind = asString(item.kind, 'interacted')
+        const agentRef = agentThreadId
+          ? { threadId: agentThreadId, path: agentPath }
+          : undefined
+        const callId = asString(item.id, `${recordId}:subagent-${activityKind}`)
+
+        if (activityKind === 'completed') {
+          const event: ToolEvent = {
+            kind: 'tool',
+            id: `${recordId}:subagent-completed`,
+            ts,
+            callId,
+            tool: {
+              name: 'other',
+              rawTool: 'subagent_completed',
+              raw: { agentPath, agentThreadId },
+            },
+            status: 'completed',
+            output: (agentPath && agentStatuses.get(agentPath)) || '',
+            agent: agentRef,
+          }
+          events.push(event)
+          return
+        }
+
+        if (seenCallIds.has(callId)) return
+        const event: ToolEvent = {
+          kind: 'tool',
+          id: `${recordId}:subagent-${activityKind}`,
+          ts,
+          callId,
+          tool: {
+            name: 'other',
+            rawTool: `subagent_${activityKind}`,
+            raw: { agentPath, agentThreadId },
+          },
+          status: 'completed',
+          output: agentPath ? `${agentPath}` : '',
+          agent: agentRef,
+        }
+        seenCallIds.add(callId)
+        events.push(event)
+        return
+      }
+
+      if (itemType === 'CollabAgentToolCall') {
+        const callId = asString(item.id, `${recordId}:collab`)
+        if (seenCallIds.has(callId)) return
+        const status = asString(item.status, 'pending')
+        const event: ToolEvent = {
+          kind: 'tool',
+          id: `${recordId}:collab`,
+          ts,
+          callId,
+          tool: {
+            name: 'other',
+            rawTool: `collab_${asString(item.tool, 'agent')}`,
+            raw: item,
+          },
+          status: status === 'completed' ? 'completed' : 'pending',
+          output: isRecord(item.agents_states)
+            ? JSON.stringify(item.agents_states, null, 2)
+            : '',
+        }
+        seenCallIds.add(callId)
+        events.push(event)
+        return
+      }
+
       return
     }
 
@@ -200,6 +428,9 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
 
     if (payloadType === 'function_call' || payloadType === 'custom_tool_call') {
       const name = asString(payload.name, 'unknown')
+      // Codex 0.17x wraps nested tools in a JavaScript `exec` call. The real
+      // tool activity is recorded separately as CommandExecution/FileChange.
+      if (payloadType === 'custom_tool_call' && name.toLowerCase() === 'exec') return
       const callId = asOptionalString(payload.call_id) ?? asString(payload.id, `${recordId}:call`)
       const event: ToolEvent = {
         kind: 'tool',
@@ -209,6 +440,7 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
         tool: mapCodexTool(name, payload, directory),
         status: 'pending',
       }
+      seenCallIds.add(callId)
       pending.set(callId, event)
       events.push(event)
       return
@@ -255,6 +487,9 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
     createdAt: createdAt ?? events[0]?.ts,
     updatedAt: events.at(-1)?.ts,
     events,
+    threadId,
+    threadSource,
+    agent,
   }
 }
 

@@ -4,6 +4,7 @@ import { buildClaudeSession, parseClaudeRecords } from './adapters/claude'
 import { buildClaudeDeltas } from './adapters/claudeDeltas'
 import { buildCodexSession, parseCodexRecords } from './adapters/codex'
 import { buildCodexDeltas } from './adapters/codexPatches'
+import { mergeCodexSessions } from './adapters/codexSubagents'
 import { parseGenericSession, parseSessionText } from './adapters/generic'
 import {
   buildOpencodeSnapshotPlan,
@@ -16,6 +17,7 @@ import type {
   FileDelta,
   FsDelta,
   Session,
+  SessionAgent,
   SessionMeta,
   SessionOrigin,
   SessionSource,
@@ -37,6 +39,8 @@ export interface CodexSessionSummary {
   createdAt: number
   updatedAt: number
   origin?: SessionOrigin
+  threadSource?: string
+  agent?: SessionAgent
 }
 
 const WSL_PREFIXES = ['\\\\wsl.localhost\\', '\\\\wsl$\\'] as const
@@ -86,6 +90,9 @@ export function codexSessionListItems(rows: CodexSessionSummary[]): SessionListI
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     origin: row.origin ?? codexOriginFromPath(row.path),
+    threadId: row.id,
+    threadSource: row.threadSource,
+    agent: row.agent,
   }))
 }
 
@@ -146,8 +153,9 @@ export async function loadOpencodeSession(id: string): Promise<Session> {
 export async function loadSessionFromPath(
   path: string,
   source: SessionSource = 'generic',
+  sessions?: SessionListItem[],
 ): Promise<Session> {
-  if (source === 'codex') return loadCodexSession(path)
+  if (source === 'codex') return loadCodexSession(path, sessions)
   if (source === 'claude') return loadClaudeSession(path)
   const text = await invoke<string>('load_text_session', { path })
   return parseSessionText(text, baseName(path))
@@ -162,7 +170,7 @@ export async function loadClaudeSession(path: string): Promise<Session> {
   return session
 }
 
-export async function loadCodexSession(path: string): Promise<Session> {
+async function loadCodexFile(path: string): Promise<Session> {
   const text = await invoke<string>('load_text_session', { path })
   const records = parseCodexRecords(text)
   const session = buildCodexSession(records, baseName(path))
@@ -171,6 +179,53 @@ export async function loadCodexSession(path: string): Promise<Session> {
   const deltas = buildCodexDeltas(session, records)
   if (deltas.length > 0) session.fsDeltas = deltas
   return session
+}
+
+function collectDescendants(
+  parentThreadId: string,
+  sessions: SessionListItem[],
+): SessionListItem[] {
+  const result: SessionListItem[] = []
+  const seen = new Set<string>()
+
+  const visit = (threadId: string) => {
+    for (const session of sessions) {
+      if (seen.has(session.id)) continue
+      if (session.agent?.parentThreadId !== threadId) continue
+      seen.add(session.id)
+      result.push(session)
+      const childThreadId = session.agent.threadId ?? session.threadId
+      if (childThreadId) visit(childThreadId)
+    }
+  }
+
+  visit(parentThreadId)
+  return result
+}
+
+export async function loadCodexSession(
+  path: string,
+  sessions?: SessionListItem[],
+): Promise<Session> {
+  const root = await loadCodexFile(path)
+  if (!sessions || !root.threadId) return mergeCodexSessions(root, [])
+
+  const descendants = collectDescendants(root.threadId, sessions)
+  if (descendants.length === 0) return mergeCodexSessions(root, [])
+
+  const children = await Promise.all(
+    descendants.map(async (descendant) => {
+      try {
+        return await loadCodexFile(descendant.id)
+      } catch {
+        return null
+      }
+    }),
+  )
+  return mergeCodexSessions(
+    root,
+    children.filter((child): child is Session => child !== null),
+  )
 }
 
 export async function pickSessionFile(): Promise<string | null> {

@@ -89,6 +89,7 @@ export function SessionPicker({
   const [sourceFilter, setSourceFilter] = useState<SessionSourceFilter>('all')
   const [environmentFilter, setEnvironmentFilter] =
     useState<SessionEnvironmentFilter>('all')
+  const [includeSubagents, setIncludeSubagents] = useState(false)
   const [active, setActive] = useState(0)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(420)
@@ -100,6 +101,7 @@ export function SessionPicker({
     setQuery('')
     setSourceFilter('all')
     setEnvironmentFilter('all')
+    setIncludeSubagents(false)
   }, [])
 
   const select = useCallback(
@@ -131,10 +133,16 @@ export function SessionPicker({
     resetListing()
   }
 
+  const toggleSubagents = () => {
+    setIncludeSubagents((current) => !current)
+    resetListing()
+  }
+
   const resetFilters = () => {
     setQuery('')
     setSourceFilter('all')
     setEnvironmentFilter('all')
+    setIncludeSubagents(false)
     resetListing()
   }
 
@@ -144,8 +152,9 @@ export function SessionPicker({
         query,
         source: sourceFilter,
         environment: environmentFilter,
+        includeSubagents,
       }),
-    [sessions, query, sourceFilter, environmentFilter],
+    [sessions, query, sourceFilter, environmentFilter, includeSubagents],
   )
   const groups = useMemo(() => groupSessions(visibleSessions), [visibleSessions])
   const rows = useMemo(() => rowsForGroups(groups), [groups])
@@ -193,8 +202,9 @@ export function SessionPicker({
         query,
         source: 'all',
         environment: environmentFilter,
+        includeSubagents,
       }),
-    [sessions, query, environmentFilter],
+    [sessions, query, environmentFilter, includeSubagents],
   )
   const envCounts = useMemo(
     () =>
@@ -202,8 +212,9 @@ export function SessionPicker({
         query,
         source: sourceFilter,
         environment: 'all',
+        includeSubagents,
       }),
-    [sessions, query, sourceFilter],
+    [sessions, query, sourceFilter, includeSubagents],
   )
   const allSourceCount = useMemo(
     () =>
@@ -211,8 +222,9 @@ export function SessionPicker({
         query,
         source: 'all',
         environment: environmentFilter,
+        includeSubagents,
       }).length,
-    [sessions, query, environmentFilter],
+    [sessions, query, environmentFilter, includeSubagents],
   )
   const allEnvironmentCount = useMemo(
     () =>
@@ -220,8 +232,13 @@ export function SessionPicker({
         query,
         source: sourceFilter,
         environment: 'all',
+        includeSubagents,
       }).length,
-    [sessions, query, sourceFilter],
+    [sessions, query, sourceFilter, includeSubagents],
+  )
+  const subagentCount = useMemo(
+    () => sessions.filter((session) => session.agent).length,
+    [sessions],
   )
 
   useEffect(() => {
@@ -408,7 +425,9 @@ export function SessionPicker({
                 <h2>Сессии</h2>
                 <span className="session-modal-subtitle">
                   {sessions.length > 0
-                    ? `${sessions.length} локальных сессий`
+                    ? visibleSessions.length === sessions.length
+                      ? `${sessions.length} локальных сессий`
+                      : `${visibleSessions.length} из ${sessions.length} сессий`
                     : 'Локальных сессий нет'}
                 </span>
               </div>
@@ -481,6 +500,20 @@ export function SessionPicker({
                   ))}
                 </div>
               ) : null}
+
+              {subagentCount > 0 ? (
+                <div className="session-filter-row">
+                  <span className="session-filter-label">Субагенты</span>
+                  <button
+                    type="button"
+                    className={`session-chip${includeSubagents ? ' active' : ''}`}
+                    onClick={toggleSubagents}
+                  >
+                    {includeSubagents ? 'Показаны' : 'Скрыты'}{' '}
+                    <span>{subagentCount}</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             <div
@@ -519,6 +552,13 @@ export function SessionPicker({
                           <span className="session-badge">
                             {sessionSourceLabel(row.session)}
                           </span>
+                          {row.session.agent ? (
+                            <span className="session-badge agent">
+                              {row.session.agent.path ??
+                                row.session.agent.nickname ??
+                                'субагент'}
+                            </span>
+                          ) : null}
                           {row.session.directory ? (
                             <span className="session-row-directory">
                               {row.session.directory}
