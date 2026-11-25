@@ -1000,6 +1000,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+.focus-toggle {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.focus-toggle:hover:not(:disabled):not(.is-active) {
+  color: var(--text);
+  border-color: var(--text-faint);
+}
+
+.focus-toggle.is-active {
+  border-color: var(--accent-soft);
+  color: var(--accent);
+  background: rgba(31, 111, 235, 0.12);
+}
+
+.focus-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .code-scroll {
   flex: 1;
   min-height: 0;

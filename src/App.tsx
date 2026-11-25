@@ -27,6 +27,14 @@ import { typedContent } from './core/engine/typing'
 import type { Session, SessionMeta } from './core/model'
 import { buildUnifiedDiff, changedLineNumbers, unifiedDiffStats } from './lib/diff'
 import {
+  buildFocusTimeline,
+  changeIndices,
+  focusStartOf,
+  nearestFocusIndex,
+  timeAt,
+  type FocusTimeline,
+} from './lib/editsFocus'
+import {
   detectSource,
   isTauriRuntime,
   listCodexSessions,
@@ -49,6 +57,7 @@ const TerminalPanel = lazy(() =>
 )
 
 const NO_CHANGED_LINES: number[] = []
+const EMPTY_FOCUS_TIMELINE: FocusTimeline = { segments: [], totalMs: 0 }
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable="true"], .cm-editor'
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -79,6 +88,7 @@ function App() {
     null,
   )
   const [viewMode, setViewMode] = useState<FileViewMode>('after')
+  const [focusEdits, setFocusEdits] = useState(false)
   const demoRequested = useRef(false)
   const isTauri = isTauriRuntime()
 
@@ -91,6 +101,7 @@ function App() {
         loadSession(session)
         setSelection(null)
         setViewMode('after')
+        setFocusEdits(false)
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause))
       } finally {
@@ -157,20 +168,71 @@ function App() {
   )
 
   const replay = player.replay
-  const activeIndex = replay ? activeStepIndex(replay.steps, player.time) : -1
-  const frontierIndex = replay ? activeStepIndex(replay.steps, player.frontierTime) : -1
+  const focusTimeline = useMemo(
+    () =>
+      replay
+        ? buildFocusTimeline(replay.steps, changeIndices(replay.steps))
+        : EMPTY_FOCUS_TIMELINE,
+    [replay],
+  )
+  const hasEdits = focusTimeline.segments.length > 0
+  const focusMode = focusEdits && hasEdits
+  const focusPoint = focusMode ? timeAt(focusTimeline, player.time) : null
+  const focusFrontier = focusMode ? timeAt(focusTimeline, player.frontierTime) : null
+  const activeIndex = focusMode
+    ? (focusPoint?.realIndex ?? -1)
+    : replay
+      ? activeStepIndex(replay.steps, player.time)
+      : -1
+  const frontierIndex = focusMode
+    ? (focusFrontier?.realIndex ?? -1)
+    : replay
+      ? activeStepIndex(replay.steps, player.frontierTime)
+      : -1
   const activeStep = replay && activeIndex >= 0 ? replay.steps[activeIndex] : null
-  const fraction = activeStep ? revealFraction(activeStep, player.time) : 0
-  const stepPosition =
-    replay && activeIndex >= 0
+  const fraction = focusMode
+    ? (focusPoint?.fraction ?? 0)
+    : activeStep
+      ? revealFraction(activeStep, player.time)
+      : 0
+  const chatTime = focusMode ? (focusPoint?.realTime ?? 0) : player.time
+  const stepPosition = focusMode
+    ? focusPoint
+      ? { current: focusPoint.segmentIndex + 1, total: focusTimeline.segments.length }
+      : null
+    : replay && activeIndex >= 0
       ? { current: activeIndex + 1, total: replay.steps.length }
       : null
-  const previousStep = replay ? adjacentStepIndex(replay.steps, activeIndex, -1) : null
-  const nextStep = replay ? adjacentStepIndex(replay.steps, activeIndex, 1) : null
+  const previousStep =
+    !focusMode && replay ? adjacentStepIndex(replay.steps, activeIndex, -1) : null
+  const nextStep = !focusMode && replay ? adjacentStepIndex(replay.steps, activeIndex, 1) : null
+  const focusSegmentIndex = focusPoint?.segmentIndex ?? -1
+  const canPrevStep = focusMode ? focusSegmentIndex > 0 : previousStep !== null
+  const canNextStep = focusMode
+    ? focusSegmentIndex >= 0 && focusSegmentIndex < focusTimeline.segments.length - 1
+    : nextStep !== null
   const activeIndexRef = useRef(activeIndex)
   useEffect(() => {
     activeIndexRef.current = activeIndex
   }, [activeIndex])
+  const focusSegmentIndexRef = useRef(focusSegmentIndex)
+  useEffect(() => {
+    focusSegmentIndexRef.current = focusSegmentIndex
+  }, [focusSegmentIndex])
+
+  const rows = useMemo(() => {
+    if (!replay) return []
+    if (!focusMode) return replay.steps.map((step, index) => ({ index, step }))
+    return focusTimeline.segments.map((segment) => ({
+      index: segment.realIndex,
+      step: replay.steps[segment.realIndex],
+    }))
+  }, [replay, focusMode, focusTimeline])
+  const visibleCount = focusMode
+    ? focusFrontier
+      ? focusFrontier.segmentIndex + 1
+      : 0
+    : frontierIndex + 1
 
   const files = useMemo(() => {
     if (!replay) return new Map<string, string>()
@@ -197,7 +259,7 @@ function App() {
   const bashFraction =
     bashStep && bashIndex === activeIndex
       ? player.playing
-        ? revealFraction(bashStep, player.time)
+        ? revealFraction(bashStep, chatTime)
         : 1
       : 1
 
@@ -334,35 +396,101 @@ function App() {
   const previousSessionChange = findChangeIndex(sessionChanges, activeIndex, -1)
   const nextSessionChange = findChangeIndex(sessionChanges, activeIndex, 1)
 
-  const { pause, seekActive, seekStep, toggle } = player
-  const jumpToChange = useCallback(
-    (index: number | null, resetSelection: boolean) => {
-      if (!replay || index === null) return
-      const step = replay.steps[index]
-      pause()
-      seekActive(step.startMs)
-      if (resetSelection) setSelection(null)
+  const { pause, seekActive, seekStep, toggle, setTimeline } = player
+
+  const timeForStep = useCallback(
+    (index: number): number | null => {
+      if (!replay) return null
+      if (focusMode) return focusStartOf(focusTimeline, index)
+      return replay.steps[index]?.startMs ?? null
     },
-    [replay, pause, seekActive],
+    [replay, focusMode, focusTimeline],
   )
 
-  const jumpToStep = useCallback(
-    (index: number | null) => {
-      if (!replay || index === null) return
+  const jumpToChange = useCallback(
+    (index: number | null, resetSelection: boolean) => {
+      if (index === null) return
+      const target = timeForStep(index)
+      if (target === null) return
       pause()
-      seekStep(replay.steps[index].startMs)
+      seekActive(target)
+      if (resetSelection) setSelection(null)
     },
-    [replay, pause, seekStep],
+    [timeForStep, pause, seekActive],
   )
 
   const selectStep = useCallback(
     (index: number | null) => {
-      if (!replay || index === null) return
+      if (index === null) return
+      const target = timeForStep(index)
+      if (target === null) return
       pause()
-      seekActive(replay.steps[index].startMs)
+      seekActive(target)
     },
-    [replay, pause, seekActive],
+    [timeForStep, pause, seekActive],
   )
+
+  const moveStep = useCallback(
+    (direction: -1 | 1): boolean => {
+      if (!replay) return false
+      if (focusMode) {
+        const target = focusTimeline.segments[focusSegmentIndexRef.current + direction]
+        if (!target) return false
+        pause()
+        seekStep(target.focusStart)
+        return true
+      }
+      const index = adjacentStepIndex(replay.steps, activeIndexRef.current, direction)
+      if (index === null) return false
+      pause()
+      seekStep(replay.steps[index].startMs)
+      return true
+    },
+    [replay, focusMode, focusTimeline, pause, seekStep],
+  )
+
+  const toggleFocusEdits = useCallback(() => {
+    if (!replay || !hasEdits) return
+    pause()
+
+    if (!focusMode) {
+      let segment = focusTimeline.segments.find(
+        (candidate) => candidate.realIndex === activeIndex,
+      )
+      if (!segment) {
+        const previous = nearestFocusIndex(focusTimeline, activeIndex, -1)
+        const next = nearestFocusIndex(focusTimeline, activeIndex, 1)
+        const targetIndex = previous ?? next
+        segment = focusTimeline.segments.find(
+          (candidate) => candidate.realIndex === targetIndex,
+        )
+      }
+      if (!segment) return
+
+      const shown = frontierIndex >= segment.realIndex
+      setTimeline(focusTimeline.totalMs, {
+        current: shown ? segment.focusEnd : segment.focusStart,
+        retro: segment.focusStart,
+      })
+      setFocusEdits(true)
+      return
+    }
+
+    const point = timeAt(focusTimeline, player.time)
+    const realTime = point ? point.segment.realStart : 0
+    setTimeline(null, { current: realTime, retro: realTime })
+    setFocusEdits(false)
+  }, [
+    replay,
+    hasEdits,
+    focusMode,
+    pause,
+    activeIndex,
+    focusTimeline,
+    frontierIndex,
+    player.time,
+    setTimeline,
+  ])
 
   useEffect(() => {
     if (!replay) return
@@ -372,6 +500,12 @@ function App() {
       if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return
       if (isEditableTarget(event.target)) return
 
+      if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault()
+        toggleFocusEdits()
+        return
+      }
+
       if (event.code === 'Space') {
         event.preventDefault()
         toggle()
@@ -380,18 +514,13 @@ function App() {
 
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
 
-      const direction = event.key === 'ArrowLeft' ? -1 : 1
-      const index = adjacentStepIndex(replay.steps, activeIndexRef.current, direction)
-      if (index === null) return
-
+      if (!moveStep(event.key === 'ArrowLeft' ? -1 : 1)) return
       event.preventDefault()
-      pause()
-      seekStep(replay.steps[index].startMs)
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [replay, pause, seekStep, toggle])
+  }, [replay, moveStep, toggle, toggleFocusEdits])
 
   return (
     <div className="app">
@@ -433,26 +562,30 @@ function App() {
         speed={player.speed}
         disabled={!replay}
         stepPosition={stepPosition}
-        canPrevStep={previousStep !== null}
-        canNextStep={nextStep !== null}
+        canPrevStep={canPrevStep}
+        canNextStep={canNextStep}
+        focusAvailable={hasEdits}
+        focusActive={focusMode}
+        onToggleFocus={toggleFocusEdits}
         onToggle={player.toggle}
         onRestart={player.restart}
         onSeek={player.seek}
         onRetroSeek={player.seekRetro}
         onSpeed={player.setSpeed}
-        onPrevStep={() => jumpToStep(previousStep)}
-        onNextStep={() => jumpToStep(nextStep)}
+        onPrevStep={() => moveStep(-1)}
+        onNextStep={() => moveStep(1)}
       />
 
       {error ? <div className="error-banner">{error}</div> : null}
 
       <main className="workspace">
         <ChatPanel
-          steps={replay?.steps ?? []}
+          rows={rows}
           activeIndex={activeIndex}
-          visibleIndex={frontierIndex}
-          time={player.time}
+          visibleCount={visibleCount}
+          time={chatTime}
           playing={player.playing}
+          emptyHint={focusMode ? 'В сессии нет правок.' : 'Нажмите Play, чтобы начать.'}
           onStepSelect={selectStep}
         />
 

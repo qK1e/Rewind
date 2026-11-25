@@ -5,21 +5,29 @@ import { revealText } from '../core/engine/typing'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { describeTool } from '../lib/toolInfo'
 
+export interface ChatRow {
+  /** Индекс шага в исходном `Replay`. */
+  index: number
+  step: ReplayStep
+}
+
 interface ChatPanelProps {
-  steps: ReplayStep[]
+  rows: ChatRow[]
   activeIndex: number
-  visibleIndex: number
+  visibleCount: number
   time: number
   playing: boolean
+  emptyHint?: string
   onStepSelect: (index: number) => void
 }
 
 export function ChatPanel({
-  steps,
+  rows,
   activeIndex,
-  visibleIndex,
+  visibleCount,
   time,
   playing,
+  emptyHint = 'Нажмите Play, чтобы начать.',
   onStepSelect,
 }: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -30,7 +38,7 @@ export function ChatPanel({
   useLayoutEffect(() => {
     stickRef.current = true
     outputStickRef.current = true
-  }, [steps])
+  }, [rows])
 
   useLayoutEffect(() => {
     outputStickRef.current = true
@@ -41,7 +49,7 @@ export function ChatPanel({
     if (scroll && stickRef.current) scrollToBottom(scroll)
     const output = outputRef.current
     if (output && outputStickRef.current) scrollToBottom(output)
-  }, [steps, activeIndex, time])
+  }, [rows, activeIndex, time])
 
   const handleScroll = () => {
     const scroll = scrollRef.current
@@ -60,11 +68,11 @@ export function ChatPanel({
     onStepSelect(index)
   }
 
-  if (visibleIndex < 0) {
+  if (visibleCount <= 0) {
     return (
       <div className="chat-panel">
         <div className="panel-title">Диалог</div>
-        <p className="empty-hint">Нажмите Play, чтобы начать.</p>
+        <p className="empty-hint">{emptyHint}</p>
       </div>
     )
   }
@@ -73,8 +81,8 @@ export function ChatPanel({
     <div className="chat-panel">
       <div className="panel-title">Диалог</div>
       <div className="chat-scroll" ref={scrollRef} onScroll={handleScroll} data-testid="chat-scroll">
-        {steps.map((step, index) => {
-          if (index > visibleIndex) return null
+        {rows.map(({ index, step }, position) => {
+          if (position >= visibleCount) return null
           const event = step.event
           const isActive = index === activeIndex
           const rawFraction = isActive ? revealFraction(step, time) : 1
