@@ -8,6 +8,7 @@ import { describeTool } from '../lib/toolInfo'
 interface ChatPanelProps {
   steps: ReplayStep[]
   activeIndex: number
+  visibleIndex: number
   time: number
   playing: boolean
   onStepSelect: (index: number) => void
@@ -16,6 +17,7 @@ interface ChatPanelProps {
 export function ChatPanel({
   steps,
   activeIndex,
+  visibleIndex,
   time,
   playing,
   onStepSelect,
@@ -58,7 +60,7 @@ export function ChatPanel({
     onStepSelect(index)
   }
 
-  if (activeIndex < 0) {
+  if (visibleIndex < 0) {
     return (
       <div className="chat-panel">
         <div className="panel-title">Диалог</div>
@@ -72,7 +74,7 @@ export function ChatPanel({
       <div className="panel-title">Диалог</div>
       <div className="chat-scroll" ref={scrollRef} onScroll={handleScroll} data-testid="chat-scroll">
         {steps.map((step, index) => {
-          if (index > activeIndex) return null
+          if (index > visibleIndex) return null
           const event = step.event
           const isActive = index === activeIndex
           const rawFraction = isActive ? revealFraction(step, time) : 1

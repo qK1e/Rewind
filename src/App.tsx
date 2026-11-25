@@ -158,6 +158,7 @@ function App() {
 
   const replay = player.replay
   const activeIndex = replay ? activeStepIndex(replay.steps, player.time) : -1
+  const frontierIndex = replay ? activeStepIndex(replay.steps, player.frontierTime) : -1
   const activeStep = replay && activeIndex >= 0 ? replay.steps[activeIndex] : null
   const fraction = activeStep ? revealFraction(activeStep, player.time) : 0
   const stepPosition =
@@ -333,25 +334,34 @@ function App() {
   const previousSessionChange = findChangeIndex(sessionChanges, activeIndex, -1)
   const nextSessionChange = findChangeIndex(sessionChanges, activeIndex, 1)
 
-  const { pause, seek, toggle } = player
+  const { pause, seekActive, seekStep, toggle } = player
   const jumpToChange = useCallback(
     (index: number | null, resetSelection: boolean) => {
       if (!replay || index === null) return
       const step = replay.steps[index]
       pause()
-      seek(step.startMs)
+      seekActive(step.startMs)
       if (resetSelection) setSelection(null)
     },
-    [replay, pause, seek],
+    [replay, pause, seekActive],
   )
 
   const jumpToStep = useCallback(
     (index: number | null) => {
       if (!replay || index === null) return
       pause()
-      seek(replay.steps[index].startMs)
+      seekStep(replay.steps[index].startMs)
     },
-    [replay, pause, seek],
+    [replay, pause, seekStep],
+  )
+
+  const selectStep = useCallback(
+    (index: number | null) => {
+      if (!replay || index === null) return
+      pause()
+      seekActive(replay.steps[index].startMs)
+    },
+    [replay, pause, seekActive],
   )
 
   useEffect(() => {
@@ -376,12 +386,12 @@ function App() {
 
       event.preventDefault()
       pause()
-      seek(replay.steps[index].startMs)
+      seekStep(replay.steps[index].startMs)
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [replay, pause, seek, toggle])
+  }, [replay, pause, seekStep, toggle])
 
   return (
     <div className="app">
@@ -417,6 +427,7 @@ function App() {
 
       <TransportBar
         time={player.time}
+        frontierTime={player.frontierTime}
         totalMs={player.totalMs}
         playing={player.playing}
         speed={player.speed}
@@ -427,6 +438,7 @@ function App() {
         onToggle={player.toggle}
         onRestart={player.restart}
         onSeek={player.seek}
+        onRetroSeek={player.seekRetro}
         onSpeed={player.setSpeed}
         onPrevStep={() => jumpToStep(previousStep)}
         onNextStep={() => jumpToStep(nextStep)}
@@ -438,9 +450,10 @@ function App() {
         <ChatPanel
           steps={replay?.steps ?? []}
           activeIndex={activeIndex}
+          visibleIndex={frontierIndex}
           time={player.time}
           playing={player.playing}
-          onStepSelect={jumpToStep}
+          onStepSelect={selectStep}
         />
 
         <div className="center-column">

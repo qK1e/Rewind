@@ -1,3 +1,4 @@
+import type { PointerEvent } from 'react'
 import { formatTime } from '../lib/format'
 
 export interface StepPosition {
@@ -7,6 +8,7 @@ export interface StepPosition {
 
 interface TransportBarProps {
   time: number
+  frontierTime: number
   totalMs: number
   playing: boolean
   speed: number
@@ -17,6 +19,7 @@ interface TransportBarProps {
   onToggle: () => void
   onRestart: () => void
   onSeek: (value: number) => void
+  onRetroSeek: (value: number) => void
   onSpeed: (value: number) => void
   onPrevStep: () => void
   onNextStep: () => void
@@ -30,6 +33,7 @@ function stepLabel(position: StepPosition | null): string {
 
 export function TransportBar({
   time,
+  frontierTime,
   totalMs,
   playing,
   speed,
@@ -40,10 +44,30 @@ export function TransportBar({
   onToggle,
   onRestart,
   onSeek,
+  onRetroSeek,
   onSpeed,
   onPrevStep,
   onNextStep,
 }: TransportBarProps) {
+  const total = Math.max(1, totalMs)
+  const current = Math.min(frontierTime, totalMs)
+  const retro = Math.min(time, current)
+  const percent = (value: number) => `${Math.max(0, Math.min(100, (value / total) * 100))}%`
+  const retroPercent = percent(retro)
+  const currentPercent = percent(current)
+  const retroSpan = percent(current - retro)
+
+  const handleRailPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (disabled) return
+    if (event.target instanceof HTMLInputElement) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+    const value = ratio * totalMs
+    if (Math.abs(value - retro) < Math.abs(value - current)) onRetroSeek(value)
+    else onSeek(value)
+  }
+
   return (
     <div className={`transport${disabled ? ' is-disabled' : ''}`}>
       <button type="button" className="icon-button" onClick={onRestart} disabled={disabled} title="Начать заново">
@@ -60,21 +84,57 @@ export function TransportBar({
         {playing ? '❚❚' : '▶'}
       </button>
 
-      <span className="timecode" data-testid="time-current">
+      <span className="timecode retro-time" data-testid="time-current">
         {formatTime(time)}
       </span>
-      <input
-        className="scrubber"
-        type="range"
-        data-testid="scrubber"
-        min={0}
-        max={Math.max(1, totalMs)}
-        step={1}
-        value={Math.min(time, totalMs)}
-        onChange={(event) => onSeek(Number(event.target.value))}
-        disabled={disabled}
-        aria-label="Таймлайн"
-      />
+      <div className="timeline">
+        <div
+          className="timeline-rail"
+          onPointerDown={handleRailPointerDown}
+          title="Жёлтый — ретроспективный ползунок, синий — текущий"
+        >
+          <div className="timeline-track" />
+          <div className="timeline-fill" style={{ width: currentPercent }} />
+          <div
+            className="timeline-retro-span"
+            style={{ left: retroPercent, width: retroSpan }}
+          />
+          <input
+            className="timeline-range retro-range"
+            type="range"
+            data-testid="retro-scrubber"
+            min={0}
+            max={total}
+            step={1}
+            value={retro}
+            onChange={(event) => onRetroSeek(Number(event.target.value))}
+            disabled={disabled}
+            aria-label="Ретроспективный таймлайн"
+          />
+          <input
+            className="timeline-range current-range"
+            type="range"
+            data-testid="scrubber"
+            min={0}
+            max={total}
+            step={1}
+            value={current}
+            onChange={(event) => onSeek(Number(event.target.value))}
+            disabled={disabled}
+            aria-label="Текущий таймлайн"
+          />
+        </div>
+        <div className="timeline-legend" aria-hidden="true">
+          <span className="legend retro">
+            <i />
+            ретро {formatTime(retro)}
+          </span>
+          <span className="legend current">
+            <i />
+            текущий {formatTime(current)}
+          </span>
+        </div>
+      </div>
       <span className="timecode dim">{formatTime(totalMs)}</span>
 
       <div className="change-nav" role="group" aria-label="Навигация по шагам">
