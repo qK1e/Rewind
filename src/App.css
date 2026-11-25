@@ -429,6 +429,39 @@
   min-width: 80px;
 }
 
+.timeline {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 80px;
+}
+
+.timeline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timeline-row .scrubber {
+  min-width: 60px;
+  height: 14px;
+}
+
+.timeline-label {
+  flex: none;
+  width: 32px;
+  color: var(--text-faint);
+  font-size: 9px;
+  letter-spacing: 0.4px;
+  text-align: right;
+  text-transform: uppercase;
+}
+
+.retro-scrubber {
+  accent-color: var(--yellow);
+}
+
 .speeds {
   display: flex;
   gap: 4px;

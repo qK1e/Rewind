@@ -7,6 +7,7 @@ export interface StepPosition {
 
 interface TransportBarProps {
   time: number
+  frontierTime: number
   totalMs: number
   playing: boolean
   speed: number
@@ -17,6 +18,7 @@ interface TransportBarProps {
   onToggle: () => void
   onRestart: () => void
   onSeek: (value: number) => void
+  onRetroSeek: (value: number) => void
   onSpeed: (value: number) => void
   onPrevStep: () => void
   onNextStep: () => void
@@ -30,6 +32,7 @@ function stepLabel(position: StepPosition | null): string {
 
 export function TransportBar({
   time,
+  frontierTime,
   totalMs,
   playing,
   speed,
@@ -40,6 +43,7 @@ export function TransportBar({
   onToggle,
   onRestart,
   onSeek,
+  onRetroSeek,
   onSpeed,
   onPrevStep,
   onNextStep,
@@ -63,18 +67,44 @@ export function TransportBar({
       <span className="timecode" data-testid="time-current">
         {formatTime(time)}
       </span>
-      <input
-        className="scrubber"
-        type="range"
-        data-testid="scrubber"
-        min={0}
-        max={Math.max(1, totalMs)}
-        step={1}
-        value={Math.min(time, totalMs)}
-        onChange={(event) => onSeek(Number(event.target.value))}
-        disabled={disabled}
-        aria-label="Таймлайн"
-      />
+      <div className="timeline">
+        <div className="timeline-row">
+          <span className="timeline-label" title="Текущий ползунок: какие блоки уже появились">
+            тек.
+          </span>
+          <input
+            className="scrubber"
+            type="range"
+            data-testid="scrubber"
+            min={0}
+            max={Math.max(1, totalMs)}
+            step={1}
+            value={Math.min(frontierTime, totalMs)}
+            onChange={(event) => onSeek(Number(event.target.value))}
+            disabled={disabled}
+            aria-label="Текущий таймлайн"
+            title={`Текущий: ${formatTime(frontierTime)}`}
+          />
+        </div>
+        <div className="timeline-row">
+          <span className="timeline-label" title="Ретроспективный ползунок: активный блок">
+            ретро
+          </span>
+          <input
+            className="scrubber retro-scrubber"
+            type="range"
+            data-testid="retro-scrubber"
+            min={0}
+            max={Math.max(1, frontierTime)}
+            step={1}
+            value={Math.min(time, frontierTime)}
+            onChange={(event) => onRetroSeek(Number(event.target.value))}
+            disabled={disabled}
+            aria-label="Ретроспективный таймлайн"
+            title={`Ретроспектива: ${formatTime(time)}`}
+          />
+        </div>
+      </div>
       <span className="timecode dim">{formatTime(totalMs)}</span>
 
       <div className="change-nav" role="group" aria-label="Навигация по шагам">
