@@ -22,7 +22,7 @@ interface TransportBarProps {
   onNextStep: () => void
 }
 
-const SPEEDS = [0.5, 1, 2, 4]
+const SPEEDS = [0.5, 1, 2, 4, 8, 16]
 
 function stepLabel(position: StepPosition | null): string {
   return position ? `${position.current}/${position.total}` : '–/–'

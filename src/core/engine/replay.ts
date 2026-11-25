@@ -1,5 +1,11 @@
 import type { FileDelta, FsDelta, Session } from '../model'
-import { buildSchedule, DEFAULT_TIMING, type ScheduledStep, type TimingOptions } from './timing'
+import {
+  buildSchedule,
+  DEFAULT_TIMING,
+  isConsoleEvent,
+  type ScheduledStep,
+  type TimingOptions,
+} from './timing'
 import { normalizePath, VirtualFs, type FileSeed, type FsMutation } from './virtualFs'
 import { clamp01 } from './typing'
 
@@ -170,6 +176,15 @@ export function activeStepIndex(steps: ReplayStep[], timeMs: number): number {
 export function stepFraction(step: ReplayStep, timeMs: number): number {
   if (step.durationMs <= 0) return 1
   return clamp01((timeMs - step.startMs) / step.durationMs)
+}
+
+export function isConsoleStep(step: ScheduledStep): boolean {
+  return isConsoleEvent(step.event)
+}
+
+export function revealFraction(step: ScheduledStep, timeMs: number): number {
+  if (step.revealMs <= 0) return 1
+  return clamp01((timeMs - step.startMs) / step.revealMs)
 }
 
 export function isFileChange(step: ReplayStep): boolean {
