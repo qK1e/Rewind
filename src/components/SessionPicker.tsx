@@ -1,6 +1,21 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionMeta } from '../core/model'
 import { sessionOptionKey } from '../core/sessionLoader'
 import { formatRelative } from '../lib/format'
+import {
+  availableEnvironments,
+  availableSources,
+  environmentCounts,
+  environmentLabel,
+  filterSessions,
+  groupSessions,
+  sessionSourceLabel,
+  sourceCounts,
+  sourceLabel,
+  type SessionEnvironmentFilter,
+  type SessionGroup,
+  type SessionSourceFilter,
+} from '../lib/sessionList'
 
 interface SessionPickerProps {
   sessions: SessionMeta[]
@@ -11,11 +26,55 @@ interface SessionPickerProps {
   onSelectSession: (key: string) => void
 }
 
-const GROUPS = [
-  { source: 'opencode', label: 'opencode' },
-  { source: 'codex', label: 'Codex' },
-  { source: 'claude', label: 'Claude Code' },
-] as const
+type Row =
+  | { kind: 'group'; key: string; label: string; count: number }
+  | { kind: 'session'; key: string; session: SessionMeta }
+
+interface PositionedRow {
+  row: Row
+  top: number
+  height: number
+}
+
+const SESSION_ROW_HEIGHT = 56
+const GROUP_ROW_HEIGHT = 32
+const OVERSCAN = 8
+
+function rowHeight(row: Row): number {
+  return row.kind === 'session' ? SESSION_ROW_HEIGHT : GROUP_ROW_HEIGHT
+}
+
+function rowsForGroups(groups: SessionGroup[]): Row[] {
+  const rows: Row[] = []
+  for (const group of groups) {
+    rows.push({
+      kind: 'group',
+      key: `group:${group.key}`,
+      label: group.label,
+      count: group.sessions.length,
+    })
+    for (const session of group.sessions) {
+      rows.push({
+        kind: 'session',
+        key: sessionOptionKey(session),
+        session,
+      })
+    }
+  }
+  return rows
+}
+
+function firstVisibleIndex(positions: PositionedRow[], top: number): number {
+  let low = 0
+  let high = positions.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    const row = positions[middle]
+    if (row.top + row.height < top) low = middle + 1
+    else high = middle
+  }
+  return low
+}
 
 export function SessionPicker({
   sessions,
@@ -25,13 +84,271 @@ export function SessionPicker({
   onOpenFile,
   onSelectSession,
 }: SessionPickerProps) {
-  const groups = GROUPS.map((group) => ({
-    ...group,
-    sessions: sessions.filter((session) => session.source === group.source),
-  })).filter((group) => group.sessions.length > 0)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [sourceFilter, setSourceFilter] = useState<SessionSourceFilter>('all')
+  const [environmentFilter, setEnvironmentFilter] =
+    useState<SessionEnvironmentFilter>('all')
+  const [active, setActive] = useState(0)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(420)
+  const listRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
 
-  const placeholder =
-    groups.length === 0 ? 'Локальных сессий нет' : 'Выбрать локальную сессию…'
+  const close = useCallback(() => {
+    setOpen(false)
+    setQuery('')
+    setSourceFilter('all')
+    setEnvironmentFilter('all')
+  }, [])
+
+  const select = useCallback(
+    (session: SessionMeta) => {
+      close()
+      onSelectSession(sessionOptionKey(session))
+    },
+    [close, onSelectSession],
+  )
+
+  const resetListing = () => {
+    setActive(0)
+    setScrollTop(0)
+    if (listRef.current) listRef.current.scrollTop = 0
+  }
+
+  const openPicker = () => {
+    resetListing()
+    setOpen(true)
+  }
+
+  const chooseSource = (source: SessionSourceFilter) => {
+    setSourceFilter(source)
+    resetListing()
+  }
+
+  const chooseEnvironment = (environment: SessionEnvironmentFilter) => {
+    setEnvironmentFilter(environment)
+    resetListing()
+  }
+
+  const resetFilters = () => {
+    setQuery('')
+    setSourceFilter('all')
+    setEnvironmentFilter('all')
+    resetListing()
+  }
+
+  const visibleSessions = useMemo(
+    () =>
+      filterSessions(sessions, {
+        query,
+        source: sourceFilter,
+        environment: environmentFilter,
+      }),
+    [sessions, query, sourceFilter, environmentFilter],
+  )
+  const groups = useMemo(() => groupSessions(visibleSessions), [visibleSessions])
+  const rows = useMemo(() => rowsForGroups(groups), [groups])
+  const layout = useMemo(() => {
+    const positions: PositionedRow[] = []
+    let top = 0
+    for (const row of rows) {
+      const height = rowHeight(row)
+      positions.push({ row, top, height })
+      top += height
+    }
+    return { positions, total: top }
+  }, [rows])
+  const sessionRowIndices = useMemo(
+    () =>
+      layout.positions.flatMap((position, index) =>
+        position.row.kind === 'session' ? [index] : [],
+      ),
+    [layout],
+  )
+  const sessionIndexByKey = useMemo(() => {
+    const result = new Map<string, number>()
+    sessionRowIndices.forEach((positionIndex, ordinal) => {
+      const row = layout.positions[positionIndex].row
+      if (row.kind === 'session') result.set(row.key, ordinal)
+    })
+    return result
+  }, [layout, sessionRowIndices])
+
+  const activeSessionIndex =
+    sessionRowIndices.length > 0
+      ? Math.min(active, sessionRowIndices.length - 1)
+      : -1
+  const activeRow =
+    activeSessionIndex >= 0 ? layout.positions[sessionRowIndices[activeSessionIndex]] : null
+  const activeSession =
+    activeRow?.row.kind === 'session' ? activeRow.row.session : null
+  const activeKey = activeSession ? sessionOptionKey(activeSession) : null
+
+  const sources = useMemo(() => availableSources(sessions), [sessions])
+  const environments = useMemo(() => availableEnvironments(sessions), [sessions])
+  const counts = useMemo(
+    () =>
+      sourceCounts(sessions, {
+        query,
+        source: 'all',
+        environment: environmentFilter,
+      }),
+    [sessions, query, environmentFilter],
+  )
+  const envCounts = useMemo(
+    () =>
+      environmentCounts(sessions, {
+        query,
+        source: sourceFilter,
+        environment: 'all',
+      }),
+    [sessions, query, sourceFilter],
+  )
+  const allSourceCount = useMemo(
+    () =>
+      filterSessions(sessions, {
+        query,
+        source: 'all',
+        environment: environmentFilter,
+      }).length,
+    [sessions, query, environmentFilter],
+  )
+  const allEnvironmentCount = useMemo(
+    () =>
+      filterSessions(sessions, {
+        query,
+        source: sourceFilter,
+        environment: 'all',
+      }).length,
+    [sessions, query, sourceFilter],
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const list = listRef.current
+    if (!list) return
+    const update = () => setViewportHeight(list.clientHeight || 420)
+    update()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update)
+      return () => window.removeEventListener('resize', update)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const frame = requestAnimationFrame(() => searchRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+
+  useEffect(() => {
+    if (!open || activeSessionIndex < 0) return
+    const list = listRef.current
+    const position = layout.positions[sessionRowIndices[activeSessionIndex]]
+    if (!list || !position) return
+    const bottom = position.top + position.height
+    if (position.top < list.scrollTop) {
+      list.scrollTop = position.top
+    } else if (bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = bottom - list.clientHeight
+    }
+  }, [open, activeSessionIndex, layout, sessionRowIndices])
+
+  useEffect(() => {
+    if (!open) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        close()
+        return
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const direction = event.key === 'ArrowDown' ? 1 : -1
+        setActive((current) =>
+          Math.max(
+            0,
+            Math.min(
+              current + direction,
+              Math.max(sessionRowIndices.length - 1, 0),
+            ),
+          ),
+        )
+        return
+      }
+      if (event.key === 'Enter' && activeSession) {
+        event.preventDefault()
+        select(activeSession)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [open, close, select, activeSession, sessionRowIndices.length])
+
+  const visiblePositions = useMemo(() => {
+    if (layout.positions.length === 0) return []
+    const startTop = Math.max(0, scrollTop - viewportHeight)
+    const endTop = scrollTop + viewportHeight * 2
+    const start = Math.max(0, firstVisibleIndex(layout.positions, startTop) - OVERSCAN)
+    const end = Math.min(
+      layout.positions.length,
+      firstVisibleIndex(layout.positions, endTop) + OVERSCAN,
+    )
+    return layout.positions.slice(start, end)
+  }, [layout, scrollTop, viewportHeight])
+
+  let emptyState = null
+  if (visibleSessions.length === 0) {
+    if (sessions.length === 0) {
+      emptyState = (
+        <div className="session-empty">
+          <strong>Локальных сессий нет</strong>
+          <p>Откройте файл сессии или запустите демо-пример.</p>
+          <div className="session-empty-actions">
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => {
+                close()
+                onOpenFile()
+              }}
+            >
+              Открыть файл…
+            </button>
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => {
+                close()
+                onDemo()
+              }}
+            >
+              Демо
+            </button>
+          </div>
+        </div>
+      )
+    } else {
+      emptyState = (
+        <div className="session-empty">
+          <strong>Ничего не найдено</strong>
+          <p>{query ? `По запросу «${query}» нет сессий.` : 'Под фильтры не подошла ни одна сессия.'}</p>
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={resetFilters}
+          >
+            Сбросить фильтры
+          </button>
+        </div>
+      )
+    }
+  }
 
   return (
     <div className="session-picker">
@@ -47,30 +364,23 @@ export function SessionPicker({
 
       {isTauri ? (
         <>
-          <select
-            className="session-select"
-            defaultValue=""
-            onChange={(event) => {
-              if (event.target.value) onSelectSession(event.target.value)
-              event.target.value = ''
-            }}
-            disabled={loading || sessions.length === 0}
-            title="Сессии opencode и Codex"
+          <button
+            type="button"
+            className="ghost-button session-trigger"
+            onClick={openPicker}
+            disabled={loading}
+            data-testid="open-sessions"
           >
-            <option value="" disabled>
-              {placeholder}
-            </option>
-            {groups.map((group) => (
-              <optgroup key={group.source} label={group.label}>
-                {group.sessions.map((session) => (
-                  <option key={sessionOptionKey(session)} value={sessionOptionKey(session)}>
-                    {session.title} — {formatRelative(session.updatedAt)}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-          <button type="button" className="ghost-button" onClick={onOpenFile} disabled={loading}>
+            Сессии
+            {sessions.length > 0 ? ` (${sessions.length})` : ''}
+          </button>
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={onOpenFile}
+            disabled={loading}
+            data-testid="open-session-file"
+          >
             Открыть файл…
           </button>
         </>
@@ -79,6 +389,165 @@ export function SessionPicker({
           Браузерный режим: доступен только демо-пример. Локальные сессии — в Tauri.
         </span>
       )}
+
+      {open ? (
+        <div
+          className="session-overlay"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) close()
+          }}
+        >
+          <div
+            className="session-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Выбор сессии"
+          >
+            <div className="session-modal-header">
+              <div>
+                <h2>Сессии</h2>
+                <span className="session-modal-subtitle">
+                  {sessions.length > 0
+                    ? `${sessions.length} локальных сессий`
+                    : 'Локальных сессий нет'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={close}
+                aria-label="Закрыть"
+              >
+                ×
+              </button>
+            </div>
+
+            <input
+              ref={searchRef}
+              className="session-search"
+              type="search"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                resetListing()
+              }}
+              placeholder="Поиск по названию или пути…"
+              aria-label="Поиск по сессиям"
+              autoComplete="off"
+            />
+
+            <div className="session-filters">
+              <div className="session-filter-row">
+                <span className="session-filter-label">Источник</span>
+                <button
+                  type="button"
+                  className={`session-chip${sourceFilter === 'all' ? ' active' : ''}`}
+                  onClick={() => chooseSource('all')}
+                >
+                  Все <span>{allSourceCount}</span>
+                </button>
+                {sources.map((source) => (
+                  <button
+                    key={source}
+                    type="button"
+                    className={`session-chip${sourceFilter === source ? ' active' : ''}`}
+                    onClick={() => chooseSource(source)}
+                  >
+                    {sourceLabel(source)} <span>{counts[source]}</span>
+                  </button>
+                ))}
+              </div>
+
+              {environments.length > 0 ? (
+                <div className="session-filter-row">
+                  <span className="session-filter-label">Окружение</span>
+                  <button
+                    type="button"
+                    className={`session-chip${environmentFilter === 'all' ? ' active' : ''}`}
+                    onClick={() => chooseEnvironment('all')}
+                  >
+                    Все <span>{allEnvironmentCount}</span>
+                  </button>
+                  {environments.map((environment) => (
+                    <button
+                      key={environment}
+                      type="button"
+                      className={`session-chip${environmentFilter === environment ? ' active' : ''}`}
+                      onClick={() => chooseEnvironment(environment)}
+                    >
+                      {environmentLabel(environment)}{' '}
+                      <span>{envCounts[environment] ?? 0}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <div
+              className="session-list"
+              ref={listRef}
+              onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+            >
+              {emptyState ?? (
+                <div
+                  className="session-list-inner"
+                  style={{ height: layout.total }}
+                >
+                  {visiblePositions.map(({ row, top, height }) =>
+                    row.kind === 'group' ? (
+                      <div
+                        key={row.key}
+                        className="session-group"
+                        style={{ top, height }}
+                      >
+                        <span>{row.label}</span>
+                        <span className="session-group-count">{row.count}</span>
+                      </div>
+                    ) : (
+                      <button
+                        key={row.key}
+                        type="button"
+                        className={`session-row${row.key === activeKey ? ' active' : ''}`}
+                        style={{ top, height }}
+                        onClick={() => select(row.session)}
+                        onMouseEnter={() =>
+                          setActive(sessionIndexByKey.get(row.key) ?? 0)
+                        }
+                      >
+                        <span className="session-row-title">{row.session.title}</span>
+                        <span className="session-row-meta">
+                          <span className="session-badge">
+                            {sessionSourceLabel(row.session)}
+                          </span>
+                          {row.session.directory ? (
+                            <span className="session-row-directory">
+                              {row.session.directory}
+                            </span>
+                          ) : null}
+                          <span className="session-row-time">
+                            {formatRelative(row.session.updatedAt)}
+                          </span>
+                        </span>
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="session-modal-footer">
+              <span>
+                ↑/↓ — выбор, Enter — открыть, Esc — закрыть
+              </span>
+              <span>
+                {visibleSessions.length < sessions.length
+                  ? `${visibleSessions.length} из ${sessions.length}`
+                  : `${sessions.length} сессий`}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

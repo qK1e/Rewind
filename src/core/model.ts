@@ -2,6 +2,11 @@ export const SESSION_FORMAT_VERSION = 1 as const
 
 export type SessionSource = 'opencode' | 'codex' | 'claude' | 'generic'
 
+export interface SessionOrigin {
+  platform: 'windows' | 'wsl'
+  distro?: string
+}
+
 export interface SessionMeta {
   id: string
   source: SessionSource
@@ -9,6 +14,7 @@ export interface SessionMeta {
   directory?: string
   createdAt?: number
   updatedAt?: number
+  origin?: SessionOrigin
 }
 
 export type FileDeltaKind = 'create' | 'modify' | 'delete'

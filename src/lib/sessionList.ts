@@ -1,0 +1,186 @@
+import type { SessionMeta, SessionSource } from '../core/model'
+
+export type SessionSourceFilter = SessionSource | 'all'
+export type SessionEnvironmentFilter = 'all' | 'local' | 'windows' | `wsl:${string}`
+
+export interface SessionFilters {
+  query: string
+  source: SessionSourceFilter
+  environment: SessionEnvironmentFilter
+}
+
+export interface SessionGroup {
+  key: string
+  label: string
+  sessions: SessionMeta[]
+}
+
+const SOURCE_ORDER: SessionSource[] = ['opencode', 'codex', 'claude', 'generic']
+const SOURCE_LABELS: Record<SessionSource, string> = {
+  opencode: 'opencode',
+  codex: 'Codex',
+  claude: 'Claude Code',
+  generic: 'JSON',
+}
+
+export function sourceLabel(source: SessionSource): string {
+  return SOURCE_LABELS[source]
+}
+
+export function environmentKey(session: SessionMeta): SessionEnvironmentFilter {
+  if (session.source !== 'codex' || !session.origin) return 'local'
+  if (session.origin.platform === 'windows') return 'windows'
+  return `wsl:${session.origin.distro || 'wsl'}`
+}
+
+export function environmentLabel(environment: SessionEnvironmentFilter): string {
+  if (environment === 'all') return 'Все'
+  if (environment === 'local') return 'Локально'
+  if (environment === 'windows') return 'Windows'
+  return environment.slice('wsl:'.length)
+}
+
+export function originLabel(session: SessionMeta): string {
+  if (session.origin?.platform !== 'wsl') return ''
+  return `WSL ${session.origin.distro ?? ''}`.trim()
+}
+
+export function sessionSourceLabel(session: SessionMeta): string {
+  if (session.source !== 'codex') return session.source
+  if (session.origin?.platform === 'windows') return 'codex · Windows'
+  if (session.origin?.platform === 'wsl') {
+    return `codex · ${originLabel(session) || 'WSL'}`
+  }
+  return 'codex'
+}
+
+export function groupLabel(session: SessionMeta): string {
+  if (session.source !== 'codex') return SOURCE_LABELS[session.source]
+  const environment = environmentKey(session)
+  if (environment === 'windows') return 'Codex · Windows'
+  if (environment.startsWith('wsl:')) {
+    return `Codex · ${environmentLabel(environment)}`
+  }
+  return 'Codex'
+}
+
+export function groupKey(session: SessionMeta): string {
+  return `${session.source}:${environmentKey(session)}`
+}
+
+export function matchesQuery(session: SessionMeta, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  return (
+    session.title.toLowerCase().includes(needle) ||
+    (session.directory ?? '').toLowerCase().includes(needle)
+  )
+}
+
+export function filterSessions(sessions: SessionMeta[], filters: SessionFilters): SessionMeta[] {
+  return sessions.filter((session) => {
+    if (filters.source !== 'all' && session.source !== filters.source) return false
+    if (
+      filters.environment !== 'all' &&
+      environmentKey(session) !== filters.environment
+    ) {
+      return false
+    }
+    return matchesQuery(session, filters.query)
+  })
+}
+
+function groupOrder(key: string): number {
+  if (key.startsWith('opencode:')) return 0
+  if (key.startsWith('codex:windows')) return 1
+  if (key.startsWith('codex:wsl:')) return 2
+  if (key.startsWith('claude:')) return 3
+  return 4
+}
+
+export function groupSessions(sessions: SessionMeta[]): SessionGroup[] {
+  const groups = new Map<string, SessionGroup>()
+  for (const session of sessions) {
+    const key = groupKey(session)
+    const group = groups.get(key) ?? {
+      key,
+      label: groupLabel(session),
+      sessions: [],
+    }
+    group.sessions.push(session)
+    groups.set(key, group)
+  }
+
+  const result = [...groups.values()]
+  for (const group of result) {
+    group.sessions.sort((left, right) => {
+      const byTime = (right.updatedAt ?? 0) - (left.updatedAt ?? 0)
+      return byTime !== 0 ? byTime : left.title.localeCompare(right.title)
+    })
+  }
+
+  return result.sort((left, right) => {
+    const byOrder = groupOrder(left.key) - groupOrder(right.key)
+    return byOrder !== 0 ? byOrder : left.label.localeCompare(right.label)
+  })
+}
+
+export function availableSources(sessions: SessionMeta[]): SessionSource[] {
+  const present = new Set(sessions.map((session) => session.source))
+  return SOURCE_ORDER.filter((source) => present.has(source))
+}
+
+export function availableEnvironments(
+  sessions: SessionMeta[],
+): SessionEnvironmentFilter[] {
+  const present = new Set(sessions.map(environmentKey))
+  const result: SessionEnvironmentFilter[] = []
+  if (present.has('windows')) result.push('windows')
+  result.push(
+    ...[...present]
+      .filter(
+        (key): key is `wsl:${string}` =>
+          key !== 'windows' && key !== 'local' && key.startsWith('wsl:'),
+      )
+      .sort(),
+  )
+  if (present.has('local')) result.push('local')
+  return result
+}
+
+export function sourceCounts(
+  sessions: SessionMeta[],
+  filters: SessionFilters,
+): Record<SessionSource, number> {
+  const counts: Record<SessionSource, number> = {
+    opencode: 0,
+    codex: 0,
+    claude: 0,
+    generic: 0,
+  }
+  for (const session of sessions) {
+    if (
+      filters.environment !== 'all' &&
+      environmentKey(session) !== filters.environment
+    ) {
+      continue
+    }
+    if (!matchesQuery(session, filters.query)) continue
+    counts[session.source] += 1
+  }
+  return counts
+}
+
+export function environmentCounts(
+  sessions: SessionMeta[],
+  filters: SessionFilters,
+): Partial<Record<SessionEnvironmentFilter, number>> {
+  const counts: Partial<Record<SessionEnvironmentFilter, number>> = {}
+  for (const session of sessions) {
+    if (filters.source !== 'all' && session.source !== filters.source) continue
+    if (!matchesQuery(session, filters.query)) continue
+    const key = environmentKey(session)
+    counts[key] = (counts[key] ?? 0) + 1
+  }
+  return counts
+}

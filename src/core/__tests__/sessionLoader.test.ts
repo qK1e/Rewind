@@ -7,6 +7,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 
 import {
+  codexOriginFromPath,
+  codexSessionListItems,
   loadOpencodeSession,
   loadCodexSession,
   sessionKeyId,
@@ -184,6 +186,7 @@ describe('loadCodexSession', () => {
 
     expect(invoke).toHaveBeenCalledWith('load_text_session', { path: 'C:\\work\\rollout-1.jsonl' })
     expect(session.source).toBe('codex')
+    expect(session.origin).toEqual({ platform: 'windows' })
     expect(session.fsDeltas).toHaveLength(1)
     expect(session.fsDeltas?.[0].files[0]).toMatchObject({
       path: 'C:/work/demo/src/b.ts',
@@ -204,6 +207,58 @@ describe('loadCodexSession', () => {
         'C:/work/demo/src/a.ts',
       ])
     }
+  })
+})
+
+describe('codex session list mapping', () => {
+  it('keeps the rollout path as the id and fills missing origins from the path', () => {
+    const items = codexSessionListItems([
+      {
+        id: 'thread-1',
+        path: 'C:\\Users\\user\\.codex\\sessions\\rollout-1.jsonl',
+        title: '  Windows session  ',
+        directory: 'C:\\work\\demo',
+        createdAt: 1,
+        updatedAt: 2,
+        origin: { platform: 'windows' },
+      },
+      {
+        id: 'thread-2',
+        path: '\\\\wsl.localhost\\Ubuntu\\home\\user\\.codex\\sessions\\rollout-2.jsonl',
+        title: '',
+        directory: '/home/user/project',
+        createdAt: 3,
+        updatedAt: 4,
+      },
+    ])
+
+    expect(items.map((item) => item.id)).toEqual([
+      'C:\\Users\\user\\.codex\\sessions\\rollout-1.jsonl',
+      '\\\\wsl.localhost\\Ubuntu\\home\\user\\.codex\\sessions\\rollout-2.jsonl',
+    ])
+    expect(items[0]).toMatchObject({
+      source: 'codex',
+      title: 'Windows session',
+      origin: { platform: 'windows' },
+    })
+    expect(items[1]).toMatchObject({
+      title: 'Codex session',
+      origin: { platform: 'wsl', distro: 'Ubuntu' },
+    })
+    expect(sessionOptionKey(items[1])).toBe(`codex:${items[1].id}`)
+  })
+
+  it('detects WSL origins from both UNC prefixes', () => {
+    expect(
+      codexOriginFromPath('\\\\wsl.localhost\\Ubuntu\\home\\user\\.codex\\rollout.jsonl'),
+    ).toEqual({ platform: 'wsl', distro: 'Ubuntu' })
+    expect(
+      codexOriginFromPath('\\\\wsl$\\Debian\\home\\user\\.codex\\rollout.jsonl'),
+    ).toEqual({ platform: 'wsl', distro: 'Debian' })
+    expect(codexOriginFromPath('C:\\Users\\user\\.codex\\rollout.jsonl')).toEqual({
+      platform: 'windows',
+    })
+    expect(codexOriginFromPath('')).toBeUndefined()
   })
 })
 

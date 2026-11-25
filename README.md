@@ -6,7 +6,7 @@ Desktop-приложение для просмотра истории сесси
 
 ## Текущий статус
 
-Рабочий MVP. Проверено на реальных сессиях opencode, Codex и на демо-сессии. Для opencode состояние файлов восстанавливается из git-снапшотов, для Codex — по патчам `apply_patch`, для остальных источников работает прежний replay по tool-вызовам.
+Рабочий MVP. Проверено на реальных сессиях opencode, Codex и на демо-сессии. Список Codex-сессий строится из индекса `state_*.sqlite` по Windows-профилю и домашним каталогам WSL. Для opencode состояние файлов восстанавливается из git-снапшотов, для Codex — по патчам `apply_patch`, для остальных источников работает прежний replay по tool-вызовам.
 
 ## Что сделано
 
@@ -14,7 +14,7 @@ Desktop-приложение для просмотра истории сесси
 - Нормализованная модель сессии `session.v1`: `user_message`, `assistant_message`, `reasoning`, `tool` (`src/core/model.ts`).
 - Адаптеры источников:
   - opencode — прямое чтение SQLite (`session` / `message` / `part`) через Tauri-команды;
-  - Codex — rollout JSONL из `~/.codex/sessions`: сообщения, reasoning, `shell_command`, `apply_patch`;
+  - Codex — список из индекса `~/.codex/state_*.sqlite` (Windows и WSL), загрузка rollout JSONL: сообщения, reasoning, `shell_command`, `apply_patch`;
   - Claude Code — JSONL с объединением `tool_use` / `tool_result`;
   - универсальный JSON (`session.v1`).
 - Replay-движок:
@@ -31,14 +31,16 @@ Desktop-приложение для просмотра истории сесси
 ### Desktop и Rust
 - Tauri 2 shell, иконки приложения, capability для `dialog`/`fs`.
 - `opencode_list_sessions`, `opencode_load_session` — read-only доступ к `~/.local/share/opencode/opencode.db`; в детали сессии возвращается `project_id`.
-- `codex_list_sessions` — поиск rollout-логов Codex в `~/.codex/sessions` с заголовком, рабочей директорией и временем (читается только начало файла).
+- `codex_list_sessions` — список Codex-сессий из индекса `state_*.sqlite` (таблица `threads`) с происхождением, архивные скрываются; при отсутствии/несовместимости индекса — параллельный скан rollout-файлов с лимитом 128 КБ на файл.
+- Индекс читается read-only; если база залочена Codex, `sqlite` + `-wal` + `-shm` копируются во временный каталог.
+- Корни Codex: Windows-профиль и домашние каталоги WSL-дистрибутивов из реестра `Lxss` (`\\wsl.localhost\<distro>\home\*`, `/root`, fallback `\\wsl$`).
 - `opencode_snapshot_delta`, `opencode_snapshot_tree` — read-only чтение git-снапшотов opencode через `git --git-dir`: tree-diff, blob-содержимое и список файлов.
-- Переопределение пути к БД: `REVIEWVIEWER_OPENCODE_DB`; пути к снапшотам: `REVIEWVIEWER_OPENCODE_SNAPSHOT` (или каталог `snapshot` рядом с пользовательской БД); каталога сессий Codex: `REVIEWVIEWER_CODEX_HOME`.
+- Переопределение пути к БД: `REVIEWVIEWER_OPENCODE_DB`; пути к снапшотам: `REVIEWVIEWER_OPENCODE_SNAPSHOT` (или каталог `snapshot` рядом с пользовательской БД); корней Codex: `REVIEWVIEWER_CODEX_ROOTS` (список через `;`) и `REVIEWVIEWER_CODEX_HOME`.
 - `load_text_session` + диалог выбора файла для JSONL/JSON.
 
 ### UI
 - Таймлайн: play/pause, рестарт, перемотка, скорости 0.5×/1×/2×/4×; переход по шагам кнопками ‹ › и счётчик `N/M`.
-- Выбор локальной сессии: список группирует opencode и Codex, открытие файла распознаёт rollout Codex по имени.
+- Окно выбора локальной сессии: поиск по названию и пути, фильтры по источнику и окружению со счётчиками, группы `opencode` / `Codex · Windows` / `Codex · Дистрибутив`, клавиатурная навигация и виртуализация строк; открытие файла распознаёт rollout Codex по имени.
 - Горячие клавиши: `space` — play/pause, `←`/`→` — предыдущий/следующий шаг; в полях ввода и редакторе кода не перехватываются.
 - Клик по неактивному блоку диалога перематывает к его шагу, останавливает воспроизведение, подсвечивает блок и оставляет его видимым.
 - Чат: сообщения, reasoning, tool-карточки со статусами и выводом.
@@ -54,9 +56,9 @@ Desktop-приложение для просмотра истории сесси
 - Демо-сессия, автозапуск через `?demo=1`; демо без реконструкции через `?demo=legacy`.
 
 ### Тесты и качество
-- 84 unit-теста (Vitest): адаптеры (включая Codex и разбор `apply_patch`), VirtualFS, replay, реконструкция ФС, история изменений, навигация по шагам, typing, diff, скролл, подсветка строк.
-- 22 Playwright e2e (системный Edge): онбординг, полный прогон демо, демо без реконструкции, посимвольная печать, режимы истории, изменения от `bash` и удаление файлов, навигация по изменениям, шагам и клику по блоку, горячие клавиши, подсветка активного размышления и автоскролл.
-- 10 Rust-тестов: чтение opencode БД, контракт JSON-ключей, поиск snapshot-репозитория, tree-diff, нормализация путей, сериализация дельт, листинг сессий Codex.
+- 94 unit-теста (Vitest): адаптеры (включая Codex и разбор `apply_patch`), VirtualFS, replay, реконструкция ФС, история изменений, навигация по шагам, typing, diff, скролл, подсветка строк, поиск/фильтры/группировка сессий, происхождение Codex.
+- 26 Playwright e2e (системный Edge): онбординг, полный прогон демо, демо без реконструкции, посимвольная печать, режимы истории, изменения от `bash` и удаление файлов, навигация по изменениям, шагам и клику по блоку, горячие клавиши, подсветка активного размышления, автоскролл, окно выбора сессии с поиском/фильтрами/виртуализацией и пустым состоянием (Tauri API замокан).
+- 21 Rust-тест: чтение opencode БД, контракт JSON-ключей, поиск snapshot-репозитория, tree-diff, нормализация путей, сериализация дельт, индекс и fallback-скан Codex, копия залоченной базы, WSL-корни и происхождение.
 - `npm run typecheck`, `npm run lint` (0 warnings), `npm run build` — зелёные.
 
 ## Запуск
@@ -90,13 +92,14 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ```
 src-tauri/            Rust: окно, SQLite opencode, чтение файлов и снапшотов
-src-tauri/src/codex.rs     поиск и чтение сессий Codex
+src-tauri/src/codex.rs     индекс и rollout-сессии Codex, корни Windows/WSL
 src-tauri/src/snapshot.rs  git-снапшоты opencode и tree-diff
 src/core/model.ts     session.v1 и реконструированные дельты ФС
 src/core/adapters/    opencode.ts, codex.ts, codexPatches.ts, claude.ts, generic.ts, tools.ts
 src/core/engine/      virtualFs.ts, replay.ts, timing.ts, typing.ts
 src/core/demo/        демо-сессия
-src/components/       ChatPanel, CodeEditor/CodeViewer, FileHistoryControls, DiffView, TerminalPanel, FileTree, TransportBar
+src/components/       ChatPanel, CodeEditor/CodeViewer, FileHistoryControls, DiffView, TerminalPanel, FileTree, TransportBar, SessionPicker
+src/lib/sessionList.ts  поиск, фильтры и группировка локальных сессий
 src/hooks/usePlayer.ts
 e2e/                  Playwright-сценарии
 ```
@@ -111,7 +114,11 @@ e2e/                  Playwright-сценарии
 - Codex: файлы, существовавшие до сессии, не реконструируются — в логах нет их содержимого, только патчи. Такие шаги показывают unified diff, а файлы помечены в дереве как «патч».
 - Codex: поддержаны tool-формы `shell_command` и `apply_patch`; другие инструменты попадают в `other` без реконструкции.
 - Формат rollout-логов Codex — внутренняя деталь: неизвестные записи игнорируются, но структура может измениться между версиями.
-- Заголовок Codex-сессии берётся из первого пользовательского сообщения при листинге; для этого читается начало файла (до 2000 строк / 4 МБ).
+- Codex: заголовок берётся из индекса (`title` → `first_user_message` → «Codex session»); в fallback-скане читается начало файла (до 2000 строк / 128 КБ).
+- Codex: архивные сессии скрыты, переключателя для них пока нет.
+- WSL: находятся только домашние каталоги из `/home/*` и `/root`; сессии в других местах не видны. Если дистрибутив остановлен или UNC-путь недоступен, он пропускается без ошибки.
+- Формат индекса Codex `state_*.sqlite` — внутренняя деталь; при несовместимой схеме используется fallback-скан.
+- Открытие Codex-сессии на десятки мегабайт (до 34 МБ в реальных логах) по-прежнему медленное.
 - Формат git-снапшотов opencode — внутренняя деталь: объекты могут быть очищены, а схема может измениться между версиями. В этом случае шаг или сессия переходят в fallback.
 - Реконструкция не покрывает ignored-файлы, submodule и файлы вне worktree; для них остаётся поведение по tool-вызовам.
 - Для opencode-снапшотов нужен `git` в `PATH`; без него используется fallback.

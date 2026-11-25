@@ -41,6 +41,7 @@ import {
   sessionKeySource,
 } from './core/sessionLoader'
 import { usePlayer } from './hooks/usePlayer'
+import { sessionSourceLabel } from './lib/sessionList'
 
 const TerminalPanel = lazy(() =>
   import('./components/TerminalPanel').then((module) => ({ default: module.TerminalPanel })),
@@ -346,6 +347,7 @@ function App() {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.altKey || event.metaKey) return
+      if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return
       if (isEditableTarget(event.target)) return
 
       if (event.code === 'Space') {
@@ -390,7 +392,7 @@ function App() {
                 {player.session.title}
               </span>
               <span className="session-source">
-                {player.session.source}
+                {sessionSourceLabel(player.session)}
                 {player.session.directory ? ` · ${player.session.directory}` : ''}
               </span>
             </>

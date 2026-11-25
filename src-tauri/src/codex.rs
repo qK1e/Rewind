@@ -1,10 +1,37 @@
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionOrigin {
+    platform: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    distro: Option<String>,
+}
+
+impl SessionOrigin {
+    fn windows() -> Self {
+        Self {
+            platform: "windows".to_string(),
+            distro: None,
+        }
+    }
+
+    fn wsl(distro: &str) -> Self {
+        Self {
+            platform: "wsl".to_string(),
+            distro: Some(distro.to_string()),
+        }
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,22 +42,203 @@ pub struct CodexSessionSummary {
     directory: String,
     created_at: i64,
     updated_at: i64,
+    origin: SessionOrigin,
+}
+
+#[derive(Clone)]
+struct CodexRoot {
+    home: PathBuf,
+    sessions: PathBuf,
+    origin: SessionOrigin,
+    unc_root: Option<String>,
 }
 
 const MAX_SCAN_LINES: usize = 2_000;
-const MAX_SCAN_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_SCAN_BYTES: u64 = 128 * 1024;
 const TITLE_LIMIT: usize = 80;
 
-fn sessions_root() -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("REVIEWVIEWER_CODEX_HOME") {
-        let path = PathBuf::from(custom);
-        return path.exists().then_some(path);
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn user_home() -> Option<PathBuf> {
+    std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()
+        .map(PathBuf::from)
+}
+
+fn wsl_unc_root(distro: &str) -> String {
+    let local = format!("\\\\wsl.localhost\\{distro}");
+    if Path::new(&local).exists() {
+        local
+    } else {
+        format!("\\\\wsl$\\{distro}")
+    }
+}
+
+fn origin_for_path(path: &Path) -> SessionOrigin {
+    let normalized = path.to_string_lossy().replace('/', "\\");
+    let lower = normalized.to_ascii_lowercase();
+    for prefix in ["\\\\wsl.localhost\\", "\\\\wsl$\\"] {
+        if lower.starts_with(prefix) {
+            let distro = normalized[prefix.len()..].split('\\').next().unwrap_or("");
+            if !distro.is_empty() {
+                return SessionOrigin::wsl(distro);
+            }
+            return SessionOrigin::wsl("wsl");
+        }
+    }
+    SessionOrigin::windows()
+}
+
+fn build_root(path: PathBuf, origin: SessionOrigin) -> CodexRoot {
+    let is_sessions = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.eq_ignore_ascii_case("sessions"))
+        .unwrap_or(false);
+
+    let unc_root = origin.distro.as_deref().map(|distro| {
+        let text = path.to_string_lossy().to_ascii_lowercase();
+        if text.starts_with("\\\\wsl.localhost\\") {
+            format!("\\\\wsl.localhost\\{distro}")
+        } else if text.starts_with("\\\\wsl$\\") {
+            format!("\\\\wsl$\\{distro}")
+        } else {
+            wsl_unc_root(distro)
+        }
+    });
+
+    let (home, sessions) = if is_sessions {
+        let home = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| path.clone());
+        (home, path)
+    } else {
+        (path.clone(), path.join("sessions"))
+    };
+
+    CodexRoot {
+        home,
+        sessions,
+        origin,
+        unc_root,
+    }
+}
+
+fn roots_from_env(roots_var: Option<&str>, home_var: Option<&str>) -> Option<Vec<CodexRoot>> {
+    if let Some(list) = roots_var {
+        let roots = list
+            .split(';')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                let path = PathBuf::from(entry);
+                let origin = origin_for_path(&path);
+                build_root(path, origin)
+            })
+            .collect();
+        return Some(roots);
     }
 
-    let home = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .ok()?;
-    Some(PathBuf::from(home).join(".codex").join("sessions"))
+    if let Some(home) = home_var {
+        let path = PathBuf::from(home);
+        if !path.exists() {
+            return Some(Vec::new());
+        }
+        let origin = origin_for_path(&path);
+        return Some(vec![build_root(path, origin)]);
+    }
+
+    None
+}
+
+fn env_roots() -> Option<Vec<CodexRoot>> {
+    let roots = std::env::var("REVIEWVIEWER_CODEX_ROOTS").ok();
+    let home = std::env::var("REVIEWVIEWER_CODEX_HOME").ok();
+    roots_from_env(roots.as_deref(), home.as_deref())
+}
+
+#[cfg(windows)]
+fn wsl_distros() -> Vec<String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    use winreg::RegKey;
+
+    let mut names = Vec::new();
+    let Ok(lxss) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Lxss",
+        KEY_READ,
+    ) else {
+        return names;
+    };
+
+    for key in lxss.enum_keys().flatten() {
+        let Ok(subkey) = lxss.open_subkey_with_flags(&key, KEY_READ) else {
+            continue;
+        };
+        let Ok(name) = subkey.get_value::<String, _>("DistributionName") else {
+            continue;
+        };
+        let name = name.trim();
+        if !name.is_empty() {
+            names.push(name.to_string());
+        }
+    }
+
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[cfg(not(windows))]
+fn wsl_distros() -> Vec<String> {
+    Vec::new()
+}
+
+fn wsl_home_dirs(distro: &str) -> Vec<PathBuf> {
+    for prefix in ["\\\\wsl.localhost", "\\\\wsl$"] {
+        let home = PathBuf::from(format!("{prefix}\\{distro}\\home"));
+        let Ok(entries) = std::fs::read_dir(&home) else {
+            continue;
+        };
+
+        let mut dirs = Vec::new();
+        for entry in entries.flatten() {
+            if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                dirs.push(entry.path());
+            }
+        }
+
+        let root = PathBuf::from(format!("{prefix}\\{distro}\\root"));
+        if root.is_dir() {
+            dirs.push(root);
+        }
+
+        dirs.sort();
+        dirs.dedup();
+        return dirs;
+    }
+
+    Vec::new()
+}
+
+fn discover_roots() -> Vec<CodexRoot> {
+    if let Some(roots) = env_roots() {
+        return roots;
+    }
+
+    let mut roots = Vec::new();
+    if let Some(home) = user_home() {
+        roots.push(build_root(home.join(".codex"), SessionOrigin::windows()));
+    }
+
+    for distro in wsl_distros() {
+        for home in wsl_home_dirs(&distro) {
+            roots.push(build_root(home.join(".codex"), SessionOrigin::wsl(&distro)));
+        }
+    }
+
+    roots
 }
 
 fn is_rollout(path: &Path) -> bool {
@@ -110,11 +318,14 @@ fn parse_rfc3339_ms(text: &str) -> Option<i64> {
         .trim_end()
         .parse::<i64>()
         .unwrap_or(0)
-        * if fraction.len() >= 3 { 1 } else { 10_i64.pow(3 - fraction.len() as u32) };
+        * if fraction.len() >= 3 {
+            1
+        } else {
+            10_i64.pow(3 - fraction.len() as u32)
+        };
 
     let days = days_from_civil(year, month, day);
-    let epoch_seconds =
-        days * 86_400 + hours * 3_600 + minutes * 60 + seconds - offset_seconds;
+    let epoch_seconds = days * 86_400 + hours * 3_600 + minutes * 60 + seconds - offset_seconds;
     Some(epoch_seconds * 1_000 + millis)
 }
 
@@ -175,9 +386,9 @@ fn fallback_id(path: &Path) -> String {
         .to_string()
 }
 
-fn read_summary(path: &Path) -> Option<CodexSessionSummary> {
+fn read_summary(path: &Path, origin: &SessionOrigin) -> Option<CodexSessionSummary> {
     let file = File::open(path).ok()?;
-    let reader = BufReader::new(file);
+    let reader = BufReader::new(file.take(MAX_SCAN_BYTES));
 
     let mut id: Option<String> = None;
     let mut directory = String::new();
@@ -243,29 +454,296 @@ fn read_summary(path: &Path) -> Option<CodexSessionSummary> {
         directory,
         created_at: created_at.unwrap_or(updated_at),
         updated_at,
+        origin: origin.clone(),
     })
 }
 
-fn list_sessions_in(root: &Path) -> Vec<CodexSessionSummary> {
-    if !root.exists() {
+fn scan_files(files: &[PathBuf], origin: &SessionOrigin) -> Vec<CodexSessionSummary> {
+    if files.is_empty() {
         return Vec::new();
     }
 
-    let mut files = Vec::new();
-    collect_rollouts(root, &mut files);
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(4)
+        .clamp(1, 8);
+    let chunk_size = files.len().div_ceil(workers).max(1);
 
-    let mut sessions: Vec<CodexSessionSummary> =
-        files.iter().filter_map(|path| read_summary(path)).collect();
-    sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = files
+            .chunks(chunk_size)
+            .map(|chunk| {
+                let origin = origin.clone();
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .filter_map(|path| read_summary(path, &origin))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    })
+}
+
+fn scan_root(root: &CodexRoot) -> Vec<CodexSessionSummary> {
+    let mut files = Vec::new();
+    collect_rollouts(&root.sessions, &mut files);
+    scan_files(&files, &root.origin)
+}
+
+fn index_version(name: &str) -> Option<u64> {
+    name.strip_prefix("state_")?
+        .strip_suffix(".sqlite")?
+        .parse()
+        .ok()
+}
+
+fn find_index(home: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(home).ok()?;
+    let mut best: Option<(u64, PathBuf)> = None;
+
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(version) = index_version(&name) else {
+            continue;
+        };
+        if !entry
+            .file_type()
+            .map(|kind| kind.is_file())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if best
+            .as_ref()
+            .map(|(best_version, _)| version > *best_version)
+            .unwrap_or(true)
+        {
+            best = Some((version, entry.path()));
+        }
+    }
+
+    best.map(|(_, path)| path)
+}
+
+struct TempIndex {
+    dir: PathBuf,
+    file: PathBuf,
+}
+
+impl TempIndex {
+    fn copy(source: &Path) -> Result<Self, String> {
+        let file_name = source
+            .file_name()
+            .ok_or_else(|| "index file name is missing".to_string())?;
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "reviewviewer-codex-index-{}-{counter}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+
+        let file = dir.join(file_name);
+        std::fs::copy(source, &file).map_err(|error| error.to_string())?;
+
+        for suffix in ["-wal", "-shm"] {
+            let mut from = source.as_os_str().to_os_string();
+            from.push(suffix);
+            let from = PathBuf::from(from);
+            if from.exists() {
+                let mut to = file.as_os_str().to_os_string();
+                to.push(suffix);
+                let _ = std::fs::copy(&from, PathBuf::from(to));
+            }
+        }
+
+        Ok(Self { dir, file })
+    }
+}
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn open_index_file(path: &Path) -> Result<Connection, String> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("failed to open {}: {error}", path.display()))
+}
+
+fn table_columns(connection: &Connection, table: &str) -> Result<HashSet<String>, String> {
+    let mut statement = connection
+        .prepare(&format!("pragma table_info({table})"))
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?;
+
+    let mut columns = HashSet::new();
+    for row in rows {
+        columns.insert(row.map_err(|error| error.to_string())?);
+    }
+    Ok(columns)
+}
+
+fn optional_string(row: &rusqlite::Row<'_>, column: &str) -> Option<String> {
+    row.get::<_, Option<String>>(column).ok().flatten()
+}
+
+fn optional_i64(row: &rusqlite::Row<'_>, column: &str) -> Option<i64> {
+    row.get::<_, Option<i64>>(column).ok().flatten()
+}
+
+fn row_timestamp(row: &rusqlite::Row<'_>, millis: &str, seconds: &str) -> Option<i64> {
+    optional_i64(row, millis)
+        .or_else(|| optional_i64(row, seconds).map(|value| value.saturating_mul(1_000)))
+}
+
+fn index_title(title: Option<String>, first_user_message: Option<String>) -> String {
+    if let Some(title) = title {
+        let title = title.trim();
+        if !title.is_empty() {
+            return title.to_string();
+        }
+    }
+
+    if let Some(message) = first_user_message {
+        let message = message.trim();
+        if !message.is_empty() {
+            return session_title(message);
+        }
+    }
+
+    "Codex session".to_string()
+}
+
+fn resolve_rollout_path(root: &CodexRoot, raw: &str) -> PathBuf {
+    let raw = raw.trim();
+    if let Some(unc_root) = &root.unc_root {
+        if raw.starts_with('/') {
+            let rest = raw.trim_start_matches('/').replace('/', "\\");
+            return PathBuf::from(format!("{unc_root}\\{rest}"));
+        }
+    }
+    PathBuf::from(raw)
+}
+
+fn read_index_file(
+    path: &Path,
+    root: &CodexRoot,
+) -> Result<Option<Vec<CodexSessionSummary>>, String> {
+    let connection = open_index_file(path)?;
+    let columns = table_columns(&connection, "threads")?;
+    if !columns.contains("rollout_path") {
+        return Ok(None);
+    }
+
+    let mut selected = vec!["rollout_path"];
+    for column in [
+        "id",
+        "cwd",
+        "title",
+        "first_user_message",
+        "created_at_ms",
+        "created_at",
+        "updated_at_ms",
+        "updated_at",
+        "archived",
+    ] {
+        if columns.contains(column) {
+            selected.push(column);
+        }
+    }
+
+    let sql = format!("select {} from threads", selected.join(", "));
+    let mut statement = connection
+        .prepare(&sql)
+        .map_err(|error| error.to_string())?;
+    let mut rows = statement.query([]).map_err(|error| error.to_string())?;
+
+    let mut sessions = Vec::new();
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        if optional_i64(row, "archived").unwrap_or(0) != 0 {
+            continue;
+        }
+
+        let Some(raw_path) = optional_string(row, "rollout_path") else {
+            continue;
+        };
+        let path = resolve_rollout_path(root, &raw_path);
+        if !path.exists() {
+            continue;
+        }
+
+        let updated_at =
+            row_timestamp(row, "updated_at_ms", "updated_at").unwrap_or_else(|| mtime_ms(&path));
+        let created_at = row_timestamp(row, "created_at_ms", "created_at").unwrap_or(updated_at);
+        let id = optional_string(row, "id").unwrap_or_else(|| fallback_id(&path));
+
+        sessions.push(CodexSessionSummary {
+            id,
+            path: path.to_string_lossy().to_string(),
+            title: index_title(
+                optional_string(row, "title"),
+                optional_string(row, "first_user_message"),
+            ),
+            directory: optional_string(row, "cwd").unwrap_or_default(),
+            created_at,
+            updated_at,
+            origin: root.origin.clone(),
+        });
+    }
+
+    Ok(Some(sessions))
+}
+
+fn read_index(root: &CodexRoot) -> Option<Vec<CodexSessionSummary>> {
+    let path = find_index(&root.home)?;
+    if let Ok(Some(sessions)) = read_index_file(&path, root) {
+        return Some(sessions);
+    }
+
+    let copy = TempIndex::copy(&path).ok()?;
+    read_index_file(&copy.file, root).ok().flatten()
+}
+
+fn normalize_rollout_path(path: &str) -> String {
+    path.replace('/', "\\").to_ascii_lowercase()
+}
+
+fn dedupe_and_sort(sessions: &mut Vec<CodexSessionSummary>) {
+    let mut seen = HashSet::new();
+    sessions.retain(|session| seen.insert(normalize_rollout_path(&session.path)));
+    sessions.sort_by(|left, right| {
+        right
+            .updated_at
+            .cmp(&left.updated_at)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+}
+
+fn list_sessions_from_roots(roots: Vec<CodexRoot>) -> Vec<CodexSessionSummary> {
+    let mut sessions = Vec::new();
+    for root in roots {
+        let mut root_sessions = match read_index(&root) {
+            Some(sessions) => sessions,
+            None => scan_root(&root),
+        };
+        sessions.append(&mut root_sessions);
+    }
+    dedupe_and_sort(&mut sessions);
     sessions
 }
 
 #[tauri::command]
 pub fn codex_list_sessions() -> Result<Vec<CodexSessionSummary>, String> {
-    let Some(root) = sessions_root() else {
-        return Ok(Vec::new());
-    };
-    Ok(list_sessions_in(&root))
+    Ok(list_sessions_from_roots(discover_roots()))
 }
 
 #[cfg(test)]
@@ -289,6 +767,64 @@ mod tests {
         dir
     }
 
+    fn windows_root(dir: &Path) -> CodexRoot {
+        build_root(dir.to_path_buf(), SessionOrigin::windows())
+    }
+
+    fn create_index(dir: &Path, version: u64) -> Connection {
+        std::fs::create_dir_all(dir).unwrap();
+        let connection = Connection::open(dir.join(format!("state_{version}.sqlite"))).unwrap();
+        connection
+            .execute_batch(
+                "create table threads (
+                    id text primary key,
+                    rollout_path text not null,
+                    created_at integer,
+                    updated_at integer,
+                    cwd text,
+                    title text,
+                    first_user_message text,
+                    archived integer default 0,
+                    created_at_ms integer,
+                    updated_at_ms integer
+                );",
+            )
+            .unwrap();
+        connection
+    }
+
+    fn insert_index_row(
+        connection: &Connection,
+        id: &str,
+        rollout_path: &str,
+        title: &str,
+        first_user_message: &str,
+        created_at: i64,
+        updated_at: i64,
+        archived: i64,
+    ) {
+        connection
+            .execute(
+                "insert into threads (
+                    id, rollout_path, created_at, updated_at, cwd, title,
+                    first_user_message, archived, created_at_ms, updated_at_ms
+                ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                rusqlite::params![
+                    id,
+                    rollout_path,
+                    created_at / 1000,
+                    updated_at / 1000,
+                    "C:\\work\\demo",
+                    title,
+                    first_user_message,
+                    archived,
+                    created_at,
+                    updated_at
+                ],
+            )
+            .unwrap();
+    }
+
     #[test]
     fn parses_rfc3339_timestamps() {
         assert_eq!(parse_rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
@@ -305,7 +841,7 @@ mod tests {
 
         write_fixture(
             &home,
-            "2026/07/08/rollout-2026-07-08T09-16-25-019f4103.jsonl",
+            "sessions/2026/07/08/rollout-2026-07-08T09-16-25-019f4103.jsonl",
             &[
                 r#"{"timestamp":"2026-07-08T09:16:32.535Z","type":"session_meta","payload":{"session_id":"019f4103","id":"019f4103","timestamp":"2026-07-08T09:16:25.944Z","cwd":"C:\\work\\demo"}}"#,
                 r#"{"timestamp":"2026-07-08T09:16:32.547Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"<permissions instructions>"}]}}"#,
@@ -316,13 +852,13 @@ mod tests {
 
         write_fixture(
             &home,
-            "2026/07/09/rollout-2026-07-09T10-00-00-empty.jsonl",
+            "sessions/2026/07/09/rollout-2026-07-09T10-00-00-empty.jsonl",
             &[r#"{"type":"session_meta","payload":{"id":"empty-session"}}"#],
         );
 
-        write_fixture(&home, "2026/07/09/notes.txt", &["ignored"]);
+        write_fixture(&home, "sessions/2026/07/09/notes.txt", &["ignored"]);
 
-        let sessions = list_sessions_in(&home);
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
         assert_eq!(sessions.len(), 2);
 
         let named = sessions
@@ -333,6 +869,7 @@ mod tests {
         assert_eq!(named.directory, "C:\\work\\demo");
         assert_eq!(named.created_at, 1_783_502_185_944);
         assert!(named.path.ends_with(".jsonl"));
+        assert_eq!(named.origin, SessionOrigin::windows());
 
         let empty = sessions
             .iter()
@@ -345,6 +882,228 @@ mod tests {
         assert!(payload[0].get("createdAt").is_some());
         assert!(payload[0].get("updatedAt").is_some());
         assert!(payload[0].get("created_at").is_none());
+        assert_eq!(payload[0]["origin"]["platform"], "windows");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn lists_sessions_from_index() {
+        let home = fixture_home("index");
+        let rollout = write_fixture(&home, "sessions/2026/07/08/rollout-index.jsonl", &["{}"]);
+        let archived = write_fixture(&home, "sessions/2026/07/08/rollout-archived.jsonl", &["{}"]);
+        let untitled = write_fixture(&home, "sessions/2026/07/08/rollout-untitled.jsonl", &["{}"]);
+        let missing = home.join("sessions").join("rollout-missing.jsonl");
+
+        let connection = create_index(&home, 5);
+        insert_index_row(
+            &connection,
+            "thread-1",
+            &rollout.to_string_lossy(),
+            "",
+            "Indexed title\nmore text",
+            1_700_000_000_000,
+            1_700_000_100_000,
+            0,
+        );
+        insert_index_row(
+            &connection,
+            "thread-2",
+            &archived.to_string_lossy(),
+            "Archived",
+            "",
+            1_700_000_000_000,
+            1_700_000_200_000,
+            1,
+        );
+        insert_index_row(
+            &connection,
+            "thread-3",
+            &missing.to_string_lossy(),
+            "Missing",
+            "",
+            1_700_000_000_000,
+            1_700_000_300_000,
+            0,
+        );
+        insert_index_row(
+            &connection,
+            "thread-4",
+            &untitled.to_string_lossy(),
+            "",
+            "",
+            1_700_000_000_000,
+            1_700_000_400_000,
+            0,
+        );
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+        assert_eq!(sessions.len(), 2);
+        let session = sessions
+            .iter()
+            .find(|session| session.id == "thread-1")
+            .unwrap();
+        assert_eq!(session.title, "Indexed title");
+        assert_eq!(session.directory, "C:\\work\\demo");
+        assert_eq!(session.created_at, 1_700_000_000_000);
+        assert_eq!(session.updated_at, 1_700_000_100_000);
+
+        let fallback = sessions
+            .iter()
+            .find(|session| session.id == "thread-4")
+            .unwrap();
+        assert_eq!(fallback.title, "Codex session");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn picks_latest_index_version_and_falls_back_to_seconds() {
+        let home = fixture_home("index-version");
+        let rollout = write_fixture(&home, "sessions/rollout-v5.jsonl", &["{}"]);
+        let old_rollout = write_fixture(&home, "sessions/rollout-v1.jsonl", &["{}"]);
+
+        let old = create_index(&home, 1);
+        insert_index_row(
+            &old,
+            "old",
+            &old_rollout.to_string_lossy(),
+            "Old",
+            "",
+            1_000,
+            2_000,
+            0,
+        );
+        drop(old);
+
+        let connection = create_index(&home, 10);
+        connection
+            .execute(
+                "insert into threads (
+                    id, rollout_path, created_at, updated_at, cwd, title,
+                    first_user_message, archived, created_at_ms, updated_at_ms
+                ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, null, null)",
+                rusqlite::params![
+                    "new",
+                    rollout.to_string_lossy(),
+                    1_500,
+                    2_500,
+                    "C:\\work",
+                    "New",
+                    "",
+                ],
+            )
+            .unwrap();
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "new");
+        assert_eq!(sessions[0].created_at, 1_500_000);
+        assert_eq!(sessions[0].updated_at, 2_500_000);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn falls_back_to_scan_when_index_is_corrupt() {
+        let home = fixture_home("corrupt-index");
+        write_fixture(
+            &home,
+            "sessions/rollout-corrupt.jsonl",
+            &[r#"{"type":"session_meta","payload":{"id":"scan-me"}}"#],
+        );
+        std::fs::write(home.join("state_5.sqlite"), b"not a database").unwrap();
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "scan-me");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn reads_locked_index_from_a_copy() {
+        let home = fixture_home("locked-index");
+        let rollout = write_fixture(&home, "sessions/rollout-locked.jsonl", &["{}"]);
+
+        {
+            let connection = create_index(&home, 5);
+            insert_index_row(
+                &connection,
+                "locked",
+                &rollout.to_string_lossy(),
+                "Locked",
+                "",
+                1_700_000_000_000,
+                1_700_000_100_000,
+                0,
+            );
+            connection
+                .execute_batch("pragma journal_mode = delete;")
+                .unwrap();
+            connection.execute_batch("begin exclusive;").unwrap();
+
+            let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].id, "locked");
+            assert_eq!(sessions[0].title, "Locked");
+        }
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn merges_index_root_with_fallback_root() {
+        let index_home = fixture_home("merge-index");
+        let index_rollout = write_fixture(&index_home, "sessions/rollout-index.jsonl", &["{}"]);
+        let index = create_index(&index_home, 5);
+        insert_index_row(
+            &index,
+            "indexed",
+            &index_rollout.to_string_lossy(),
+            "Indexed",
+            "",
+            1_700_000_000_000,
+            1_700_000_100_000,
+            0,
+        );
+
+        let scan_home = fixture_home("merge-scan");
+        write_fixture(
+            &scan_home,
+            "sessions/rollout-scanned.jsonl",
+            &[r#"{"type":"session_meta","payload":{"id":"scanned"}}"#],
+        );
+
+        let sessions =
+            list_sessions_from_roots(vec![windows_root(&index_home), windows_root(&scan_home)]);
+        let ids: Vec<_> = sessions.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&"indexed"));
+        assert!(ids.contains(&"scanned"));
+
+        let _ = std::fs::remove_dir_all(&index_home);
+        let _ = std::fs::remove_dir_all(&scan_home);
+    }
+
+    #[test]
+    fn deduplicates_sessions_across_roots() {
+        let home = fixture_home("dedupe");
+        let rollout = write_fixture(&home, "sessions/rollout-dedupe.jsonl", &["{}"]);
+        let connection = create_index(&home, 5);
+        insert_index_row(
+            &connection,
+            "dedupe",
+            &rollout.to_string_lossy(),
+            "Dedupe",
+            "",
+            1_700_000_000_000,
+            1_700_000_100_000,
+            0,
+        );
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home), windows_root(&home)]);
+        assert_eq!(sessions.len(), 1);
 
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -353,9 +1112,91 @@ mod tests {
     fn missing_root_returns_empty_list() {
         let home = fixture_home("missing");
 
-        let sessions = list_sessions_in(&home.join("absent"));
+        let sessions = list_sessions_from_roots(vec![windows_root(&home.join("absent"))]);
         assert!(sessions.is_empty());
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn unavailable_root_does_not_break_others() {
+        let home = fixture_home("resilient");
+        write_fixture(
+            &home,
+            "sessions/rollout-valid.jsonl",
+            &[r#"{"type":"session_meta","payload":{"id":"valid"}}"#],
+        );
+
+        let sessions = list_sessions_from_roots(vec![
+            windows_root(&home.join("absent")),
+            windows_root(&home),
+        ]);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "valid");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn builds_roots_from_override_and_keeps_origin() {
+        let home = fixture_home("roots");
+        let windows_path = home.join(".codex");
+        std::fs::create_dir_all(&windows_path).unwrap();
+        let wsl_path = PathBuf::from("\\\\wsl.localhost\\Ubuntu\\home\\user\\.codex");
+        let value = format!("{};{}", windows_path.display(), wsl_path.display());
+
+        let roots = roots_from_env(Some(&value), None).unwrap();
+        assert_eq!(roots.len(), 2);
+        assert_eq!(roots[0].origin, SessionOrigin::windows());
+        assert_eq!(roots[1].origin, SessionOrigin::wsl("Ubuntu"));
+        assert_eq!(
+            roots[1].unc_root.as_deref(),
+            Some("\\\\wsl.localhost\\Ubuntu")
+        );
+
+        let home_roots = roots_from_env(None, Some(&windows_path.to_string_lossy())).unwrap();
+        assert_eq!(home_roots.len(), 1);
+        assert_eq!(home_roots[0].origin, SessionOrigin::windows());
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn maps_wsl_rollout_paths_to_unc() {
+        let root = build_root(
+            PathBuf::from("\\\\wsl.localhost\\Ubuntu\\home\\user\\.codex"),
+            SessionOrigin::wsl("Ubuntu"),
+        );
+        assert_eq!(
+            resolve_rollout_path(&root, "/home/user/.codex/sessions/rollout-1.jsonl"),
+            PathBuf::from(
+                "\\\\wsl.localhost\\Ubuntu\\home\\user\\.codex\\sessions\\rollout-1.jsonl"
+            )
+        );
+        assert_eq!(
+            origin_for_path(Path::new("\\\\wsl$\\Debian\\home\\user\\.codex")),
+            SessionOrigin::wsl("Debian")
+        );
+        assert_eq!(
+            origin_for_path(Path::new("C:\\Users\\user\\.codex")),
+            SessionOrigin::windows()
+        );
+
+        let wsl = serde_json::to_value(SessionOrigin::wsl("Ubuntu")).unwrap();
+        assert_eq!(wsl["platform"], "wsl");
+        assert_eq!(wsl["distro"], "Ubuntu");
+        let windows = serde_json::to_value(SessionOrigin::windows()).unwrap();
+        assert_eq!(windows["platform"], "windows");
+        assert!(windows.get("distro").is_none());
+    }
+
+    #[test]
+    fn missing_wsl_distro_has_no_home_dirs() {
+        assert!(wsl_home_dirs("reviewviewer-definitely-missing-distro").is_empty());
+    }
+
+    #[test]
+    fn discovery_does_not_panic() {
+        let _ = discover_roots();
     }
 }

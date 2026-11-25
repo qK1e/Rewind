@@ -10,7 +10,14 @@ import {
   type OpencodeRawSession,
 } from './adapters/opencode'
 import { createDemoSession, createLegacyDemoSession } from './demo/demoSession'
-import type { FileDelta, FsDelta, Session, SessionMeta, SessionSource } from './model'
+import type {
+  FileDelta,
+  FsDelta,
+  Session,
+  SessionMeta,
+  SessionOrigin,
+  SessionSource,
+} from './model'
 
 interface OpencodeSessionSummary {
   id: string
@@ -27,6 +34,21 @@ export interface CodexSessionSummary {
   directory: string
   createdAt: number
   updatedAt: number
+  origin?: SessionOrigin
+}
+
+const WSL_PREFIXES = ['\\\\wsl.localhost\\', '\\\\wsl$\\'] as const
+
+export function codexOriginFromPath(path: string): SessionOrigin | undefined {
+  if (!path) return undefined
+  const normalized = path.replace(/\//g, '\\')
+  const lower = normalized.toLowerCase()
+  for (const prefix of WSL_PREFIXES) {
+    if (!lower.startsWith(prefix)) continue
+    const distro = normalized.slice(prefix.length).split('\\')[0]
+    return distro ? { platform: 'wsl', distro } : { platform: 'wsl' }
+  }
+  return { platform: 'windows' }
 }
 
 export type SessionListItem = SessionMeta
@@ -53,9 +75,7 @@ export async function listOpencodeSessions(): Promise<SessionListItem[]> {
   }))
 }
 
-export async function listCodexSessions(): Promise<SessionListItem[]> {
-  if (!isTauriRuntime()) return []
-  const rows = await invoke<CodexSessionSummary[]>('codex_list_sessions')
+export function codexSessionListItems(rows: CodexSessionSummary[]): SessionListItem[] {
   return rows.map((row) => ({
     id: row.path,
     source: 'codex',
@@ -63,7 +83,14 @@ export async function listCodexSessions(): Promise<SessionListItem[]> {
     directory: row.directory,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    origin: row.origin ?? codexOriginFromPath(row.path),
   }))
+}
+
+export async function listCodexSessions(): Promise<SessionListItem[]> {
+  if (!isTauriRuntime()) return []
+  const rows = await invoke<CodexSessionSummary[]>('codex_list_sessions')
+  return codexSessionListItems(rows)
 }
 
 export function sessionOptionKey(session: SessionMeta): string {
@@ -128,6 +155,8 @@ export async function loadCodexSession(path: string): Promise<Session> {
   const text = await invoke<string>('load_text_session', { path })
   const records = parseCodexRecords(text)
   const session = buildCodexSession(records, baseName(path))
+  const origin = codexOriginFromPath(path)
+  if (origin) session.origin = origin
   const deltas = buildCodexDeltas(session, records)
   if (deltas.length > 0) session.fsDeltas = deltas
   return session

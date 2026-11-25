@@ -66,6 +66,256 @@
   color: var(--text);
 }
 
+.session-trigger {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8vh 16px 16px;
+  background: rgba(3, 6, 12, 0.72);
+}
+
+.session-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(780px, 100%);
+  max-height: 84vh;
+  overflow: hidden;
+  background: #0d1119;
+  border: 1px solid #2b3648;
+  border-radius: 10px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+}
+
+.session-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px 10px;
+}
+
+.session-modal-header h2 {
+  margin: 0;
+  color: #e6edf3;
+  font-size: 16px;
+}
+
+.session-modal-subtitle {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.session-search {
+  margin: 0 16px 10px;
+  padding: 8px 10px;
+  background: #11161f;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.session-search:focus {
+  border-color: #388bfd;
+  outline: none;
+}
+
+.session-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 16px 10px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.session-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.session-filter-label {
+  width: 74px;
+  color: var(--text-faint);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.session-chip {
+  padding: 3px 9px;
+  background: #11161f;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.session-chip span {
+  margin-left: 2px;
+  color: var(--text-faint);
+}
+
+.session-chip.active {
+  background: rgba(31, 111, 235, 0.18);
+  border-color: #388bfd;
+  color: #e6edf3;
+}
+
+.session-chip.active span {
+  color: var(--accent);
+}
+
+.session-list {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  max-height: 56vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.session-list-inner {
+  position: relative;
+}
+
+.session-group {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  padding: 0 18px;
+  background: #0b0f16;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text-dim);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.session-group-count {
+  color: var(--text-faint);
+}
+
+.session-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 18px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-row:hover,
+.session-row.active {
+  background: #131a25;
+}
+
+.session-row.active {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.session-row-title {
+  display: block;
+  overflow: hidden;
+  color: #e6edf3;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.session-badge {
+  flex: none;
+  padding: 0 5px;
+  background: #0e141d;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.session-row-directory {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-row-time {
+  flex: none;
+  margin-left: auto;
+}
+
+.session-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 280px;
+  padding: 24px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.session-empty strong {
+  color: #e6edf3;
+}
+
+.session-empty p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.session-empty-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.session-modal-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
 .ghost-button {
   background: #11161f;
   border: 1px solid var(--border);
