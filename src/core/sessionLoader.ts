@@ -1,27 +1,22 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { buildClaudeSession, parseClaudeRecords } from './adapters/claude'
-import { buildClaudeDeltas } from './adapters/claudeDeltas'
-import { buildCodexSession, parseCodexRecords } from './adapters/codex'
-import { buildCodexDeltas } from './adapters/codexPatches'
-import { mergeCodexSessions } from './adapters/codexSubagents'
-import { parseGenericSession, parseSessionText } from './adapters/generic'
-import {
-  buildOpencodeSnapshotPlan,
-  parseOpencodeSession,
-  type OpencodeRawSession,
-} from './adapters/opencode'
-import { createDemoSession, createLegacyDemoSession } from './demo/demoSession'
+import { buildOpencodeSnapshotPlan, type OpencodeRawSession } from './adapters/opencode'
 import { createClaudeDemoSession } from './demo/claudeDemo'
-import type {
-  FileDelta,
-  FsDelta,
-  Session,
-  SessionAgent,
-  SessionMeta,
-  SessionOrigin,
-  SessionSource,
+import { createBigDemoSession } from './demo/bigDemoSession'
+import { createDemoSession, createLegacyDemoSession } from './demo/demoSession'
+import {
+  asOptionalString,
+  isRecord,
+  type FileDelta,
+  type FsDelta,
+  type Session,
+  type SessionAgent,
+  type SessionMeta,
+  type SessionOrigin,
+  type SessionSource,
 } from './model'
+import { codexOriginFromPath, prepareSession } from './pipeline/prepareSession'
+import type { PrepareRequest, TextSource } from './pipeline/protocol'
 
 interface OpencodeSessionSummary {
   id: string
@@ -43,21 +38,9 @@ export interface CodexSessionSummary {
   agent?: SessionAgent
 }
 
-const WSL_PREFIXES = ['\\\\wsl.localhost\\', '\\\\wsl$\\'] as const
-
-export function codexOriginFromPath(path: string): SessionOrigin | undefined {
-  if (!path) return undefined
-  const normalized = path.replace(/\//g, '\\')
-  const lower = normalized.toLowerCase()
-  for (const prefix of WSL_PREFIXES) {
-    if (!lower.startsWith(prefix)) continue
-    const distro = normalized.slice(prefix.length).split('\\')[0]
-    return distro ? { platform: 'wsl', distro } : { platform: 'wsl' }
-  }
-  return { platform: 'windows' }
-}
-
 export type SessionListItem = SessionMeta
+
+export { codexOriginFromPath }
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -120,6 +103,10 @@ export function sessionKeyId(key: string): string {
   return separator < 0 ? key : key.slice(separator + 1)
 }
 
+async function fetchText(path: string): Promise<string> {
+  return invoke<string>('load_text_session', { path })
+}
+
 async function loadOpencodeDeltas(raw: OpencodeRawSession): Promise<FsDelta[]> {
   const plan = buildOpencodeSnapshotPlan(raw)
   if (!plan) return []
@@ -142,43 +129,36 @@ async function loadOpencodeDeltas(raw: OpencodeRawSession): Promise<FsDelta[]> {
   return deltas
 }
 
-export async function loadOpencodeSession(id: string): Promise<Session> {
+/** Получает данные opencode через `invoke` и передаёт их в pipeline. */
+export async function createOpencodeSessionRequest(id: string): Promise<PrepareRequest> {
   const raw = await invoke<OpencodeRawSession>('opencode_load_session', { sessionId: id })
-  const session = parseOpencodeSession(raw)
   const deltas = await loadOpencodeDeltas(raw)
-  if (deltas.length > 0) session.fsDeltas = deltas
-  return session
+  return { kind: 'opencode', raw, deltas }
 }
 
-export async function loadSessionFromPath(
-  path: string,
-  source: SessionSource = 'generic',
-  sessions?: SessionListItem[],
-): Promise<Session> {
-  if (source === 'codex') return loadCodexSession(path, sessions)
-  if (source === 'claude') return loadClaudeSession(path)
-  const text = await invoke<string>('load_text_session', { path })
-  return parseSessionText(text, baseName(path))
+export async function loadOpencodeSession(id: string): Promise<Session> {
+  return prepareSession(await createOpencodeSessionRequest(id)).session
 }
 
-export async function loadClaudeSession(path: string): Promise<Session> {
-  const text = await invoke<string>('load_text_session', { path })
-  const records = parseClaudeRecords(text)
-  const session = buildClaudeSession(records, baseName(path))
-  const deltas = buildClaudeDeltas(session, records)
-  if (deltas.length > 0) session.fsDeltas = deltas
-  return session
-}
-
-async function loadCodexFile(path: string): Promise<Session> {
-  const text = await invoke<string>('load_text_session', { path })
-  const records = parseCodexRecords(text)
-  const session = buildCodexSession(records, baseName(path))
-  const origin = codexOriginFromPath(path)
-  if (origin) session.origin = origin
-  const deltas = buildCodexDeltas(session, records)
-  if (deltas.length > 0) session.fsDeltas = deltas
-  return session
+/**
+ * Быстро достаёт id корневого thread из первой записи `session_meta`, чтобы
+ * найти rollout-файлы субагентов без полного разбора лога.
+ */
+function codexThreadId(text: string): string | undefined {
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    let record: unknown
+    try {
+      record = JSON.parse(trimmed)
+    } catch {
+      continue
+    }
+    if (!isRecord(record) || record.type !== 'session_meta') continue
+    const payload = isRecord(record.payload) ? record.payload : {}
+    return asOptionalString(payload.id) ?? asOptionalString(payload.session_id)
+  }
+  return undefined
 }
 
 function collectDescendants(
@@ -203,29 +183,71 @@ function collectDescendants(
   return result
 }
 
-export async function loadCodexSession(
+/** Загружает тексты rollout-файлов Codex и передаёт разбор в pipeline. */
+export async function createCodexSessionRequest(
   path: string,
   sessions?: SessionListItem[],
-): Promise<Session> {
-  const root = await loadCodexFile(path)
-  if (!sessions || !root.threadId) return mergeCodexSessions(root, [])
+): Promise<PrepareRequest> {
+  const text = await fetchText(path)
+  const request: PrepareRequest = { kind: 'text', source: 'codex', fileName: path, text }
+  if (!sessions) return request
 
-  const descendants = collectDescendants(root.threadId, sessions)
-  if (descendants.length === 0) return mergeCodexSessions(root, [])
+  const threadId = codexThreadId(text)
+  if (!threadId) return request
+
+  const descendants = collectDescendants(threadId, sessions)
+  if (descendants.length === 0) return request
 
   const children = await Promise.all(
     descendants.map(async (descendant) => {
       try {
-        return await loadCodexFile(descendant.id)
+        return { fileName: descendant.id, text: await fetchText(descendant.id) }
       } catch {
         return null
       }
     }),
   )
-  return mergeCodexSessions(
-    root,
-    children.filter((child): child is Session => child !== null),
-  )
+
+  return {
+    ...request,
+    children: children.filter(
+      (child): child is { fileName: string; text: string } => child !== null,
+    ),
+  }
+}
+
+export async function createSessionRequest(
+  path: string,
+  source: SessionSource = 'generic',
+  sessions?: SessionListItem[],
+): Promise<PrepareRequest> {
+  if (source === 'codex') return createCodexSessionRequest(path, sessions)
+  const textSource: TextSource = source === 'opencode' ? 'generic' : source
+  return {
+    kind: 'text',
+    source: textSource,
+    fileName: path,
+    text: await fetchText(path),
+  }
+}
+
+export async function loadSessionFromPath(
+  path: string,
+  source: SessionSource = 'generic',
+  sessions?: SessionListItem[],
+): Promise<Session> {
+  return prepareSession(await createSessionRequest(path, source, sessions)).session
+}
+
+export async function loadClaudeSession(path: string): Promise<Session> {
+  return prepareSession(await createSessionRequest(path, 'claude')).session
+}
+
+export async function loadCodexSession(
+  path: string,
+  sessions?: SessionListItem[],
+): Promise<Session> {
+  return prepareSession(await createCodexSessionRequest(path, sessions)).session
 }
 
 export async function pickSessionFile(): Promise<string | null> {
@@ -255,4 +277,20 @@ export function loadLegacyDemoSession(): Session {
   return createLegacyDemoSession()
 }
 
-export { parseGenericSession, parseSessionText }
+export function createDemoRequest(): PrepareRequest {
+  return { kind: 'session', session: createDemoSession() }
+}
+
+export function createClaudeDemoRequest(): PrepareRequest {
+  return { kind: 'session', session: createClaudeDemoSession() }
+}
+
+export function createLegacyDemoRequest(): PrepareRequest {
+  return { kind: 'session', session: createLegacyDemoSession() }
+}
+
+export function createBigDemoRequest(): PrepareRequest {
+  return { kind: 'session', session: createBigDemoSession() }
+}
+
+export { parseGenericSession, parseSessionText } from './adapters/generic'
