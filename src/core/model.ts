@@ -7,6 +7,15 @@ export interface SessionOrigin {
   distro?: string
 }
 
+export interface SessionAgent {
+  threadId: string
+  parentThreadId?: string
+  depth?: number
+  path?: string
+  nickname?: string
+  role?: string
+}
+
 export interface SessionMeta {
   id: string
   source: SessionSource
@@ -15,6 +24,9 @@ export interface SessionMeta {
   createdAt?: number
   updatedAt?: number
   origin?: SessionOrigin
+  threadId?: string
+  threadSource?: string
+  agent?: SessionAgent
 }
 
 export type FileDeltaKind = 'create' | 'modify' | 'delete'
@@ -41,6 +53,7 @@ export interface Session extends SessionMeta {
 interface EventBase {
   id: string
   ts: number
+  agent?: SessionAgent
 }
 
 export interface MessageEvent extends EventBase {
@@ -58,6 +71,8 @@ export type ToolStatus = 'pending' | 'completed' | 'error'
 export interface ToolPatch {
   path: string
   diff: string
+  kind?: FileDeltaKind
+  movePath?: string
 }
 
 export interface ToolEvent extends EventBase {

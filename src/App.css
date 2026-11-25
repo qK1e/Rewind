@@ -267,6 +267,12 @@
   white-space: nowrap;
 }
 
+.session-badge.agent {
+  color: #d2a8ff;
+  border-color: #3b2b52;
+  background: #1a1326;
+}
+
 .session-row-directory {
   min-width: 0;
   overflow: hidden;
@@ -693,6 +699,35 @@
 
 .bubble.assistant .bubble-label {
   color: var(--accent);
+}
+
+.agent-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid #3b2b52;
+  border-radius: 4px;
+  background: #1a1326;
+  color: #d2a8ff;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-style: normal;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.bubble.is-subagent {
+  border-left: 2px solid #7c4dff;
+}
+
+.reasoning.is-subagent {
+  border-left-color: #7c4dff;
+}
+
+.tool-card.is-subagent {
+  border-left: 2px solid #7c4dff;
 }
 
 .reasoning {

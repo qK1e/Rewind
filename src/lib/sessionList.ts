@@ -7,6 +7,7 @@ export interface SessionFilters {
   query: string
   source: SessionSourceFilter
   environment: SessionEnvironmentFilter
+  includeSubagents?: boolean
 }
 
 export interface SessionGroup {
@@ -80,6 +81,7 @@ export function matchesQuery(session: SessionMeta, query: string): boolean {
 export function filterSessions(sessions: SessionMeta[], filters: SessionFilters): SessionMeta[] {
   return sessions.filter((session) => {
     if (filters.source !== 'all' && session.source !== filters.source) return false
+    if (filters.includeSubagents !== true && session.agent) return false
     if (
       filters.environment !== 'all' &&
       environmentKey(session) !== filters.environment
@@ -159,6 +161,7 @@ export function sourceCounts(
     generic: 0,
   }
   for (const session of sessions) {
+    if (filters.includeSubagents !== true && session.agent) continue
     if (
       filters.environment !== 'all' &&
       environmentKey(session) !== filters.environment
@@ -178,6 +181,7 @@ export function environmentCounts(
   const counts: Partial<Record<SessionEnvironmentFilter, number>> = {}
   for (const session of sessions) {
     if (filters.source !== 'all' && session.source !== filters.source) continue
+    if (filters.includeSubagents !== true && session.agent) continue
     if (!matchesQuery(session, filters.query)) continue
     const key = environmentKey(session)
     counts[key] = (counts[key] ?? 0) + 1

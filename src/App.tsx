@@ -138,22 +138,22 @@ function App() {
   const openFile = useCallback(async () => {
     const path = await pickSessionFile()
     if (!path) return
-    await load(() => loadSessionFromPath(path, detectSource(path)))
-  }, [load])
+    await load(() => loadSessionFromPath(path, detectSource(path), sessions))
+  }, [load, sessions])
 
   const openSession = useCallback(
     (key: string) => {
       const source = sessionKeySource(key)
       const id = sessionKeyId(key)
       if (source === 'codex') {
-        void load(() => loadCodexSession(id))
+        void load(() => loadCodexSession(id, sessions))
         return
       }
       if (source === 'opencode' || source === null) {
         void load(() => loadOpencodeSession(id))
       }
     },
-    [load],
+    [load, sessions],
   )
 
   const replay = player.replay

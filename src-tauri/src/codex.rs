@@ -33,6 +33,22 @@ impl SessionOrigin {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionAgent {
+    thread_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    depth: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nickname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSessionSummary {
@@ -43,6 +59,10 @@ pub struct CodexSessionSummary {
     created_at: i64,
     updated_at: i64,
     origin: SessionOrigin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<SessionAgent>,
 }
 
 #[derive(Clone)]
@@ -88,6 +108,54 @@ fn origin_for_path(path: &Path) -> SessionOrigin {
         }
     }
     SessionOrigin::windows()
+}
+
+fn agent_from_value(value: &Value, thread_id: &str) -> Option<SessionAgent> {
+    let spawn = value.get("subagent")?.get("thread_spawn")?;
+    Some(SessionAgent {
+        thread_id: thread_id.to_string(),
+        parent_thread_id: spawn
+            .get("parent_thread_id")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        depth: spawn.get("depth").and_then(Value::as_i64),
+        path: spawn
+            .get("agent_path")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        nickname: spawn
+            .get("agent_nickname")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        role: spawn
+            .get("agent_role")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
+}
+
+fn agent_from_source(raw: Option<&str>, thread_id: &str) -> Option<SessionAgent> {
+    let value: Value = serde_json::from_str(raw?).ok()?;
+    agent_from_value(&value, thread_id)
+}
+
+fn agent_from_columns(
+    thread_id: &str,
+    nickname: Option<String>,
+    role: Option<String>,
+    path: Option<String>,
+) -> Option<SessionAgent> {
+    if nickname.is_none() && role.is_none() && path.is_none() {
+        return None;
+    }
+    Some(SessionAgent {
+        thread_id: thread_id.to_string(),
+        parent_thread_id: None,
+        depth: None,
+        path,
+        nickname,
+        role,
+    })
 }
 
 fn build_root(path: PathBuf, origin: SessionOrigin) -> CodexRoot {
@@ -394,6 +462,8 @@ fn read_summary(path: &Path, origin: &SessionOrigin) -> Option<CodexSessionSumma
     let mut directory = String::new();
     let mut title: Option<String> = None;
     let mut created_at: Option<i64> = None;
+    let mut thread_source: Option<String> = None;
+    let mut agent: Option<SessionAgent> = None;
     let mut scanned_bytes = 0_u64;
 
     for (index, line) in reader.lines().enumerate() {
@@ -426,6 +496,18 @@ fn read_summary(path: &Path, origin: &SessionOrigin) -> Option<CodexSessionSumma
                                 .and_then(Value::as_str)
                                 .and_then(parse_rfc3339_ms);
                         }
+                        if thread_source.is_none() {
+                            thread_source = payload
+                                .get("thread_source")
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
+                        }
+                        if agent.is_none() {
+                            let thread_id = id.as_deref().unwrap_or("codex-session");
+                            agent = payload
+                                .get("source")
+                                .and_then(|value| agent_from_value(value, thread_id));
+                        }
                     }
                 }
                 Some("response_item") => {
@@ -455,6 +537,8 @@ fn read_summary(path: &Path, origin: &SessionOrigin) -> Option<CodexSessionSumma
         created_at: created_at.unwrap_or(updated_at),
         updated_at,
         origin: origin.clone(),
+        thread_source,
+        agent,
     })
 }
 
@@ -655,6 +739,11 @@ fn read_index_file(
         "updated_at_ms",
         "updated_at",
         "archived",
+        "thread_source",
+        "source",
+        "agent_nickname",
+        "agent_role",
+        "agent_path",
     ] {
         if columns.contains(column) {
             selected.push(column);
@@ -685,6 +774,16 @@ fn read_index_file(
             row_timestamp(row, "updated_at_ms", "updated_at").unwrap_or_else(|| mtime_ms(&path));
         let created_at = row_timestamp(row, "created_at_ms", "created_at").unwrap_or(updated_at);
         let id = optional_string(row, "id").unwrap_or_else(|| fallback_id(&path));
+        let thread_source = optional_string(row, "thread_source");
+        let agent =
+            agent_from_source(optional_string(row, "source").as_deref(), &id).or_else(|| {
+                agent_from_columns(
+                    &id,
+                    optional_string(row, "agent_nickname"),
+                    optional_string(row, "agent_role"),
+                    optional_string(row, "agent_path"),
+                )
+            });
 
         sessions.push(CodexSessionSummary {
             id,
@@ -697,6 +796,8 @@ fn read_index_file(
             created_at,
             updated_at,
             origin: root.origin.clone(),
+            thread_source,
+            agent,
         });
     }
 
@@ -786,7 +887,12 @@ mod tests {
                     first_user_message text,
                     archived integer default 0,
                     created_at_ms integer,
-                    updated_at_ms integer
+                    updated_at_ms integer,
+                    thread_source text,
+                    source text,
+                    agent_nickname text,
+                    agent_role text,
+                    agent_path text
                 );",
             )
             .unwrap();
@@ -953,6 +1059,45 @@ mod tests {
             .find(|session| session.id == "thread-4")
             .unwrap();
         assert_eq!(fallback.title, "Codex session");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn reads_subagent_metadata_from_index() {
+        let home = fixture_home("subagent-index");
+        let rollout = write_fixture(&home, "sessions/rollout-child.jsonl", &["{}"]);
+        let connection = create_index(&home, 5);
+        connection
+            .execute(
+                "insert into threads (
+                    id, rollout_path, cwd, title, first_user_message, archived,
+                    source, thread_source
+                ) values (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+                rusqlite::params![
+                    "child-thread",
+                    rollout.to_string_lossy(),
+                    "/home/user/project",
+                    "Writer task",
+                    "Write the code",
+                    r#"{"subagent":{"thread_spawn":{"parent_thread_id":"root-thread","depth":1,"agent_path":"/root/writer","agent_nickname":"Mencius","agent_role":"code_writer"}}}"#,
+                    "subagent",
+                ],
+            )
+            .unwrap();
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+        let session = sessions
+            .iter()
+            .find(|session| session.id == "child-thread")
+            .unwrap();
+        assert_eq!(session.thread_source.as_deref(), Some("subagent"));
+        let agent = session.agent.as_ref().unwrap();
+        assert_eq!(agent.thread_id, "child-thread");
+        assert_eq!(agent.parent_thread_id.as_deref(), Some("root-thread"));
+        assert_eq!(agent.path.as_deref(), Some("/root/writer"));
+        assert_eq!(agent.nickname.as_deref(), Some("Mencius"));
+        assert_eq!(agent.role.as_deref(), Some("code_writer"));
 
         let _ = std::fs::remove_dir_all(&home);
     }

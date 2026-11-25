@@ -1,4 +1,4 @@
-import type { FileDelta, FsDelta, Session } from '../model'
+import type { FileDelta, FsDelta, Session, ToolPatch } from '../model'
 import { normalizePath } from '../engine/virtualFs'
 import { resolveSessionPath } from './opencode'
 import { collectPatchResults } from './codex'
@@ -138,6 +138,67 @@ function findSequence(lines: string[], sequence: string[]): number {
   return -1
 }
 
+export function applyUnifiedDiff(before: string, diff: string): string | null {
+  const { lines: originalLines, trailingNewline } = splitLines(before)
+  let lines = originalLines
+  let sawHunk = false
+  const parsed = diff.split(/\r?\n/)
+  let cursor = 0
+  while (cursor < parsed.length) {
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(parsed[cursor])
+    if (!header) {
+      cursor += 1
+      continue
+    }
+    sawHunk = true
+    const removed: string[] = []
+    const added: string[] = []
+    cursor += 1
+    while (cursor < parsed.length && !parsed[cursor].startsWith('@@ ')) {
+      const line = parsed[cursor]
+      if (line.startsWith('--- ') || line.startsWith('+++ ')) {
+        cursor += 1
+        continue
+      }
+      if (line.startsWith('\\')) {
+        cursor += 1
+        continue
+      }
+      if (line.startsWith('-')) {
+        removed.push(line.slice(1))
+      } else if (line.startsWith('+')) {
+        added.push(line.slice(1))
+      } else {
+        const text = line.startsWith(' ') ? line.slice(1) : line
+        removed.push(text)
+        added.push(text)
+      }
+      cursor += 1
+    }
+
+    const index = findSequence(lines, removed)
+    if (index < 0) return null
+    lines = [...lines.slice(0, index), ...added, ...lines.slice(index + removed.length)]
+  }
+
+  if (!sawHunk) return null
+  return lines.join('\n') + (trailingNewline && lines.length > 0 ? '\n' : '')
+}
+
+function addedContentFromDiff(diff: string): string {
+  const lines = diff
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+    .map((line) => line.slice(1))
+  return lines.length > 0 ? `${lines.join('\n')}\n` : ''
+}
+
+function inferredPatchKind(diff: string): 'create' | 'delete' | 'modify' {
+  if (/^@@ -0,0 /.test(diff)) return 'create'
+  if (/^@@ -\d+(?:,\d+)? \+0,0 @@/.test(diff)) return 'delete'
+  return 'modify'
+}
+
 export function applyFilePatch(before: string, hunks: PatchLine[][]): string | null {
   const { lines: originalLines, trailingNewline } = splitLines(before)
   let lines = originalLines
@@ -171,6 +232,64 @@ function patchInput(raw: unknown): string | null {
   return null
 }
 
+function applyPatchChanges(
+  changes: ToolPatch[],
+  files: Map<string, string>,
+  directory?: string,
+): FileDelta[] {
+  const changed: FileDelta[] = []
+
+  for (const change of changes) {
+    const path = absolutePath(change.path, directory)
+    const before = files.get(path)
+    const kind = change.kind ?? inferredPatchKind(change.diff)
+
+    if (kind === 'delete') {
+      if (before === undefined) continue
+      files.delete(path)
+      changed.push({ path, kind: 'delete', before, after: null })
+      continue
+    }
+
+    if (kind === 'create') {
+      const after = addedContentFromDiff(change.diff)
+      files.set(path, after)
+      changed.push({
+        path,
+        kind: before === undefined ? 'create' : 'modify',
+        before: before ?? null,
+        after,
+      })
+      continue
+    }
+
+    if (before === undefined) continue
+
+    const after = applyUnifiedDiff(before, change.diff)
+    if (after === null || after === before) continue
+
+    if (change.movePath) {
+      const target = absolutePath(change.movePath, directory)
+      const targetBefore = files.get(target)
+      files.delete(path)
+      files.set(target, after)
+      changed.push({ path, kind: 'delete', before, after: null })
+      changed.push({
+        path: target,
+        kind: targetBefore === undefined ? 'create' : 'modify',
+        before: targetBefore ?? null,
+        after,
+      })
+      continue
+    }
+
+    files.set(path, after)
+    changed.push({ path, kind: 'modify', before, after })
+  }
+
+  return changed
+}
+
 export function buildCodexDeltas(session: Session, records: unknown[]): FsDelta[] {
   const results = collectPatchResults(records)
   const files = new Map<string, string>()
@@ -185,6 +304,13 @@ export function buildCodexDeltas(session: Session, records: unknown[]): FsDelta[
     if (!succeeded) continue
 
     const input = patchInput(event.tool.raw)
+    const patches = event.patchChanges ?? []
+    if (patches.length > 0 && (!input || !input.includes('*** Begin Patch'))) {
+      const changed = applyPatchChanges(patches, files, session.directory)
+      if (changed.length > 0) deltas.push({ eventId: event.id, files: changed })
+      continue
+    }
+
     if (!input) continue
 
     const changed: FileDelta[] = []

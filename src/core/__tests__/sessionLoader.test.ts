@@ -211,6 +211,92 @@ describe('loadCodexSession', () => {
       ])
     }
   })
+
+  it('merges subagent rollouts into the parent timeline', async () => {
+    const parentPath = 'C:\\work\\root.jsonl'
+    const childPath = 'C:\\work\\child.jsonl'
+    const parentText = [
+      JSON.stringify({
+        timestamp: '2026-11-25T08:10:00.000Z',
+        type: 'session_meta',
+        payload: { id: 'root-1', cwd: 'C:\\work\\demo' },
+      }),
+      JSON.stringify({
+        timestamp: '2026-11-25T08:10:01.000Z',
+        type: 'response_item',
+        payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'task' }] },
+      }),
+    ].join('\n')
+    const childText = [
+      JSON.stringify({
+        timestamp: '2026-11-25T08:10:02.000Z',
+        type: 'session_meta',
+        payload: {
+          id: 'child-1',
+          cwd: 'C:\\work\\demo',
+          thread_source: 'subagent',
+          source: {
+            subagent: {
+              thread_spawn: {
+                parent_thread_id: 'root-1',
+                depth: 1,
+                agent_path: '/root/writer',
+              },
+            },
+          },
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-11-25T08:10:03.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'item_completed',
+          item: {
+            type: 'FileChange',
+            id: 'exec-1',
+            changes: {
+              'C:\\work\\demo\\src\\new.ts': {
+                type: 'add',
+                unified_diff: '@@ -0,0 +1 @@\n+one',
+              },
+            },
+            status: 'completed',
+          },
+        },
+      }),
+    ].join('\n')
+
+    invoke.mockImplementation((command: string, args?: { path?: string }) => {
+      if (command !== 'load_text_session') return Promise.reject(new Error('unexpected command'))
+      return Promise.resolve(args?.path === childPath ? childText : parentText)
+    })
+
+    const session = await loadCodexSession(parentPath, [
+      {
+        id: parentPath,
+        source: 'codex',
+        title: 'root',
+        threadId: 'root-1',
+      },
+      {
+        id: childPath,
+        source: 'codex',
+        title: 'child',
+        threadId: 'child-1',
+        agent: { threadId: 'child-1', parentThreadId: 'root-1', path: '/root/writer' },
+      },
+    ])
+
+    expect(invoke).toHaveBeenCalledWith('load_text_session', { path: childPath })
+    expect(session.events.map((event) => event.kind)).toEqual(['user_message', 'tool'])
+    expect(session.events[1].agent?.path).toBe('/root/writer')
+    expect(session.fsDeltas?.[0].eventId).toBe(session.events[1].id)
+    expect(session.fsDeltas?.[0].files[0]).toMatchObject({
+      path: 'C:/work/demo/src/new.ts',
+      kind: 'create',
+      after: 'one\n',
+    })
+  })
 })
 
 describe('loadClaudeSession', () => {
