@@ -1,11 +1,14 @@
 import {
+  asNumber,
   asString,
   isRecord,
   SESSION_FORMAT_VERSION,
   type Session,
   type SessionEvent,
+  type ToolCall,
   type ToolEvent,
 } from '../model'
+import { resolveSessionPath } from './opencode'
 import { mapTool } from './tools'
 
 function parseTimestamp(value: unknown, fallback: number): number {
@@ -30,7 +33,22 @@ function contentToText(value: unknown): string {
     .join('\n')
 }
 
-export function parseClaudeTranscript(text: string, fallbackId = 'claude-session'): Session {
+function resolveClaudeTool(tool: ToolCall, directory?: string): ToolCall {
+  switch (tool.name) {
+    case 'write_file':
+    case 'edit_file':
+    case 'multi_edit':
+    case 'read_file':
+    case 'list_files':
+      return { ...tool, path: resolveSessionPath(tool.path, directory) }
+    case 'search':
+      return tool.path ? { ...tool, path: resolveSessionPath(tool.path, directory) } : tool
+    default:
+      return tool
+  }
+}
+
+export function parseClaudeRecords(text: string): unknown[] {
   const records: unknown[] = []
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim()
@@ -41,12 +59,50 @@ export function parseClaudeTranscript(text: string, fallbackId = 'claude-session
       continue
     }
   }
-  return buildClaudeSession(records, fallbackId)
+  return records
+}
+
+export function collectClaudeToolResults(records: unknown[]): Map<string, Record<string, unknown>> {
+  const results = new Map<string, Record<string, unknown>>()
+  for (const record of records) {
+    if (!isRecord(record) || !isRecord(record.toolUseResult)) continue
+    const message = isRecord(record.message) ? record.message : null
+    const content = message?.content
+    if (!Array.isArray(content)) continue
+
+    const blocks = content.filter(
+      (block): block is Record<string, unknown> => isRecord(block) && block.type === 'tool_result',
+    )
+    if (blocks.length !== 1 || blocks[0].is_error === true) continue
+
+    const callId = asString(blocks[0].tool_use_id)
+    if (callId) results.set(callId, record.toolUseResult)
+  }
+  return results
+}
+
+function fullReadContent(result: Record<string, unknown> | undefined): string | undefined {
+  if (!result || !isRecord(result.file)) return undefined
+  const file = result.file
+  if (file.truncatedByTokenCap === true) return undefined
+  if (typeof file.content !== 'string') return undefined
+
+  const start = asNumber(file.startLine, 1)
+  const lines = asNumber(file.numLines, -1)
+  const total = asNumber(file.totalLines, -1)
+  if (lines < 0 || total < 0 || start > 1) return undefined
+  if (start + lines - 1 < total) return undefined
+  return file.content
+}
+
+export function parseClaudeTranscript(text: string, fallbackId = 'claude-session'): Session {
+  return buildClaudeSession(parseClaudeRecords(text), fallbackId)
 }
 
 export function buildClaudeSession(records: unknown[], fallbackId = 'claude-session'): Session {
   const events: SessionEvent[] = []
   const pendingTools = new Map<string, ToolEvent>()
+  const toolResults = collectClaudeToolResults(records)
   let sessionId = fallbackId
   let directory: string | undefined
   let lastTs = 0
@@ -110,7 +166,7 @@ export function buildClaudeSession(records: unknown[], fallbackId = 'claude-sess
           id: blockId,
           ts,
           callId,
-          tool: mapTool(asString(block.name, 'unknown'), block.input),
+          tool: resolveClaudeTool(mapTool(asString(block.name, 'unknown'), block.input), directory),
           status: 'pending',
         }
         pendingTools.set(callId, event)
@@ -127,6 +183,13 @@ export function buildClaudeSession(records: unknown[], fallbackId = 'claude-sess
         target.status = target.isError ? 'error' : 'completed'
       }
     })
+  }
+
+  for (const event of events) {
+    if (event.kind !== 'tool' || event.tool.name !== 'read_file') continue
+    if (event.status !== 'completed') continue
+    const content = fullReadContent(toolResults.get(event.callId))
+    if (content !== undefined) event.tool = { ...event.tool, content }
   }
 
   const firstUser = events.find((event) => event.kind === 'user_message')

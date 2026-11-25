@@ -9,12 +9,15 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 import {
   codexOriginFromPath,
   codexSessionListItems,
+  loadClaudeSession,
   loadOpencodeSession,
   loadCodexSession,
+  loadSessionFromPath,
   sessionKeyId,
   sessionKeySource,
   sessionOptionKey,
 } from '../sessionLoader'
+import { claudeReadResult, claudeToolResult, claudeToolUse, claudeUser } from './fixtures/claude'
 
 function raw(): OpencodeRawSession {
   return {
@@ -207,6 +210,68 @@ describe('loadCodexSession', () => {
         'C:/work/demo/src/a.ts',
       ])
     }
+  })
+})
+
+describe('loadClaudeSession', () => {
+  const text = [
+    claudeUser('read and edit'),
+    claudeToolUse('read-1', 'Read', { file_path: 'src/a.ts' }),
+    claudeToolResult('read-1', claudeReadResult('one\n')),
+    claudeToolUse('edit-1', 'Edit', {
+      file_path: 'src/a.ts',
+      old_string: 'one',
+      new_string: 'two',
+    }),
+    claudeToolResult('edit-1', undefined),
+  ]
+    .map((record) => JSON.stringify(record))
+    .join('\n')
+
+  beforeEach(() => {
+    invoke.mockReset()
+  })
+
+  it('attaches reconstructed deltas when content is known', async () => {
+    invoke.mockResolvedValue(text)
+    const session = await loadClaudeSession('C:\\logs\\claude.jsonl')
+
+    expect(invoke).toHaveBeenCalledWith('load_text_session', {
+      path: 'C:\\logs\\claude.jsonl',
+    })
+    expect(session.source).toBe('claude')
+    expect(session.fsDeltas).toHaveLength(1)
+    expect(session.fsDeltas?.[0].files[0]).toMatchObject({
+      path: '/work/app/src/a.ts',
+      kind: 'modify',
+      before: 'one\n',
+      after: 'two\n',
+    })
+  })
+
+  it('routes claude files through the Claude loader', async () => {
+    invoke.mockResolvedValue(text)
+    const session = await loadSessionFromPath('C:\\logs\\claude.jsonl', 'claude')
+    expect(session.fsDeltas).toHaveLength(1)
+  })
+
+  it('leaves fsDeltas undefined when nothing can be reconstructed', async () => {
+    const onlyEdit = [
+      claudeUser('unknown state'),
+      claudeToolUse('edit-1', 'Edit', {
+        file_path: 'src/a.ts',
+        old_string: 'one',
+        new_string: 'two',
+      }),
+      claudeToolResult('edit-1', undefined),
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n')
+
+    invoke.mockResolvedValue(onlyEdit)
+    const session = await loadClaudeSession('C:\\logs\\claude.jsonl')
+    expect(session.fsDeltas).toBeUndefined()
+    expect(session.events).toHaveLength(2)
   })
 })
 

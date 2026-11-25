@@ -32,6 +32,7 @@ import {
   listCodexSessions,
   listOpencodeSessions,
   loadCodexSession,
+  loadClaudeDemoSession,
   loadDemoSession,
   loadLegacyDemoSession,
   loadOpencodeSession,
@@ -124,7 +125,13 @@ function App() {
     if (demo === null) return
     demoRequested.current = true
     queueMicrotask(() => {
-      void load(demo === 'legacy' ? loadLegacyDemoSession : loadDemoSession)
+      void load(
+        demo === 'claude'
+          ? loadClaudeDemoSession
+          : demo === 'legacy'
+            ? loadLegacyDemoSession
+            : loadDemoSession,
+      )
     })
   }, [load])
 
@@ -493,9 +500,23 @@ function App() {
                 Загрузите лог opencode, Codex, Claude Code или универсальный JSON и посмотрите, как
                 код писался шаг за шагом.
               </p>
-              <button type="button" className="primary-button" onClick={() => load(loadDemoSession)}>
-                Запустить демо
-              </button>
+              <div className="onboarding-actions">
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => load(loadDemoSession)}
+                >
+                  Запустить демо
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => load(loadClaudeDemoSession)}
+                  data-testid="load-claude-demo"
+                >
+                  Демо Claude Code
+                </button>
+              </div>
             </div>
           ) : null}
         </div>

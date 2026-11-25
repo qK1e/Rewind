@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { parseClaudeTranscript } from './adapters/claude'
+import { buildClaudeSession, parseClaudeRecords } from './adapters/claude'
+import { buildClaudeDeltas } from './adapters/claudeDeltas'
 import { buildCodexSession, parseCodexRecords } from './adapters/codex'
 import { buildCodexDeltas } from './adapters/codexPatches'
 import { parseGenericSession, parseSessionText } from './adapters/generic'
@@ -10,6 +11,7 @@ import {
   type OpencodeRawSession,
 } from './adapters/opencode'
 import { createDemoSession, createLegacyDemoSession } from './demo/demoSession'
+import { createClaudeDemoSession } from './demo/claudeDemo'
 import type {
   FileDelta,
   FsDelta,
@@ -146,9 +148,18 @@ export async function loadSessionFromPath(
   source: SessionSource = 'generic',
 ): Promise<Session> {
   if (source === 'codex') return loadCodexSession(path)
+  if (source === 'claude') return loadClaudeSession(path)
   const text = await invoke<string>('load_text_session', { path })
-  if (source === 'claude') return parseClaudeTranscript(text, baseName(path))
   return parseSessionText(text, baseName(path))
+}
+
+export async function loadClaudeSession(path: string): Promise<Session> {
+  const text = await invoke<string>('load_text_session', { path })
+  const records = parseClaudeRecords(text)
+  const session = buildClaudeSession(records, baseName(path))
+  const deltas = buildClaudeDeltas(session, records)
+  if (deltas.length > 0) session.fsDeltas = deltas
+  return session
 }
 
 export async function loadCodexSession(path: string): Promise<Session> {
@@ -179,6 +190,10 @@ export function detectSource(path: string): SessionSource {
 
 export function loadDemoSession(): Session {
   return createDemoSession()
+}
+
+export function loadClaudeDemoSession(): Session {
+  return createClaudeDemoSession()
 }
 
 export function loadLegacyDemoSession(): Session {

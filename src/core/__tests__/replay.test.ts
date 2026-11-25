@@ -545,7 +545,7 @@ describe('fallback without reconstruction', () => {
     const session = parseClaudeTranscript(line)
 
     expect(session.fsDeltas).toBeUndefined()
-    expect(buildReplay(session, DEFAULT_TIMING).finalFiles.get('src/c.ts')).toBe('claude')
+    expect(buildReplay(session, DEFAULT_TIMING).finalFiles.get('C:/work/src/c.ts')).toBe('claude')
   })
 })
 

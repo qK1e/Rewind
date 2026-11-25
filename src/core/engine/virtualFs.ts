@@ -102,6 +102,25 @@ export class VirtualFs {
       return { path, before, after: result.after, kind: 'modify', conflict: false }
     }
 
+    if (tool.name === 'multi_edit') {
+      if (tool.edits.length === 0) return null
+      const path = normalizePath(tool.path)
+      const before = this.files.get(path)
+      if (before === undefined) {
+        return { path, before: '', after: '', kind: 'conflict', conflict: true }
+      }
+      let after = before
+      for (const edit of tool.edits) {
+        const result = applyEdit(after, edit.oldString, edit.newString, edit.replaceAll)
+        if (!result.ok) {
+          return { path, before, after: before, kind: 'conflict', conflict: true }
+        }
+        after = result.after
+      }
+      this.files.set(path, after)
+      return { path, before, after, kind: 'modify', conflict: false }
+    }
+
     return null
   }
 }

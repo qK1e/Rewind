@@ -6,6 +6,7 @@ import {
   SESSION_FORMAT_VERSION,
   type Session,
   type SessionEvent,
+  type TextEdit,
   type TodoItem,
   type ToolCall,
   type ToolStatus,
@@ -17,6 +18,15 @@ function coerceTodos(value: unknown): TodoItem[] {
     content: asString(item.content),
     status: asString(item.status, 'pending'),
     priority: asOptionalString(item.priority),
+  }))
+}
+
+function coerceEdits(value: unknown): TextEdit[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(isRecord).map((edit) => ({
+    oldString: asString(edit.oldString),
+    newString: asString(edit.newString),
+    replaceAll: edit.replaceAll === true,
   }))
 }
 
@@ -33,6 +43,12 @@ function coerceTool(value: unknown): ToolCall {
         oldString: asString(value.oldString),
         newString: asString(value.newString),
         replaceAll: value.replaceAll === true,
+      }
+    case 'multi_edit':
+      return {
+        name: 'multi_edit',
+        path: asString(value.path),
+        edits: coerceEdits(value.edits),
       }
     case 'bash':
       return {
