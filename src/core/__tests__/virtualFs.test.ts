@@ -49,6 +49,63 @@ describe('VirtualFs', () => {
     expect(fs.seed('a.ts', 'two')).toBeNull()
     expect(fs.get('a.ts')).toBe('one')
   })
+
+  it('applies multi edits sequentially', () => {
+    const fs = new VirtualFs()
+    fs.apply({ name: 'write_file', path: 'a.ts', content: 'one two three' })
+
+    const result = fs.apply({
+      name: 'multi_edit',
+      path: 'a.ts',
+      edits: [
+        { oldString: 'one', newString: 'ONE', replaceAll: false },
+        { oldString: 'three', newString: 'THREE', replaceAll: false },
+      ],
+    })
+
+    expect(result).toMatchObject({
+      path: 'a.ts',
+      kind: 'modify',
+      before: 'one two three',
+      after: 'ONE two THREE',
+      conflict: false,
+    })
+    expect(fs.get('a.ts')).toBe('ONE two THREE')
+  })
+
+  it('keeps the file unchanged when a multi edit fails', () => {
+    const fs = new VirtualFs()
+    fs.apply({ name: 'write_file', path: 'a.ts', content: 'one two' })
+
+    const result = fs.apply({
+      name: 'multi_edit',
+      path: 'a.ts',
+      edits: [
+        { oldString: 'one', newString: 'ONE', replaceAll: false },
+        { oldString: 'missing', newString: 'x', replaceAll: false },
+      ],
+    })
+
+    expect(result).toMatchObject({
+      kind: 'conflict',
+      conflict: true,
+      before: 'one two',
+      after: 'one two',
+    })
+    expect(fs.get('a.ts')).toBe('one two')
+  })
+
+  it('reports a conflict for multi edit of an unknown file', () => {
+    const fs = new VirtualFs()
+    const result = fs.apply({
+      name: 'multi_edit',
+      path: 'missing.ts',
+      edits: [{ oldString: 'a', newString: 'b', replaceAll: false }],
+    })
+
+    expect(result).toMatchObject({ kind: 'conflict', conflict: true })
+    expect(fs.list()).toEqual([])
+  })
 })
 
 describe('normalizePath', () => {

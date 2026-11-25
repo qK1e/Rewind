@@ -1,0 +1,109 @@
+import { expect, test, type Page } from '@playwright/test'
+import { createClaudeDemoSession } from '../src/core/demo/claudeDemo'
+import { buildReplay } from '../src/core/engine/replay'
+
+const replay = buildReplay(createClaudeDemoSession())
+
+function stepIndex(callId: string): number {
+  const index = replay.steps.findIndex(
+    (step) => step.event.kind === 'tool' && step.event.callId === callId,
+  )
+  if (index < 0) throw new Error(`Claude demo is missing step ${callId}`)
+  return index
+}
+
+const readIndex = stepIndex('cd-read')
+const editIndex = stepIndex('cd-edit')
+const multiIndex = stepIndex('cd-multi')
+const writeIndex = stepIndex('cd-write')
+
+const read = replay.steps[readIndex]
+const edit = replay.steps[editIndex]
+const multi = replay.steps[multiIndex]
+const write = replay.steps[writeIndex]
+
+const counterPath = 'C:/work/claude-demo/src/Counter.tsx'
+const testPath = 'C:/work/claude-demo/src/Counter.test.tsx'
+
+function fileItem(page: Page, path: string) {
+  return page.locator(`[data-testid="file-item"][data-path="${path}"]`)
+}
+
+async function seek(page: Page, timeMs: number) {
+  await page.getByTestId('scrubber').evaluate((element, value) => {
+    const input = element as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(input, String(value))
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }, timeMs)
+}
+
+async function loadClaudeDemoPaused(page: Page) {
+  await page.goto('/?demo=claude')
+  await expect(page.getByTestId('session-title')).toContainText('configurable step', {
+    timeout: 20_000,
+  })
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+}
+
+test('starts the Claude demo from onboarding', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('load-claude-demo').click()
+  await expect(page.getByTestId('session-title')).toContainText('configurable step')
+})
+
+test('seeds the file from a full Read', async ({ page }) => {  await loadClaudeDemoPaused(page)
+  await seek(page, read.startMs)
+
+  await expect(page.getByTestId('code-path')).toHaveText(counterPath)
+  await expect(page.locator('.cm-content')).toContainText('export function Counter()')
+  await expect(fileItem(page, counterPath)).toHaveCount(1)
+  await expect(page.locator('.status.conflict')).toHaveCount(0)
+})
+
+test('shows Edit and MultiEdit changes without conflicts', async ({ page }) => {
+  await loadClaudeDemoPaused(page)
+
+  await seek(page, edit.startMs)
+  await expect(page.getByTestId('code-path')).toHaveText(counterPath)
+  await expect(page.getByTestId('file-change-position')).toHaveText('1/2')
+  await expect(page.getByTestId('session-change-position')).toHaveText('1/3')
+  await expect(page.locator('.cm-content')).toContainText('interface CounterProps')
+  await expect(page.locator('.status.conflict')).toHaveCount(0)
+
+  await page.getByTestId('view-diff').click()
+  await expect(page.getByTestId('diff-view')).toContainText('-export function Counter() {')
+  await expect(page.getByTestId('diff-view')).toContainText('+interface CounterProps {')
+
+  await page.getByTestId('view-before').click()
+  await expect(page.locator('.cm-content')).not.toContainText('interface CounterProps')
+  await page.getByTestId('view-after').click()
+
+  await seek(page, multi.startMs)
+  await expect(page.getByTestId('file-change-position')).toHaveText('2/2')
+  await expect(page.getByTestId('session-change-position')).toHaveText('2/3')
+  await expect(page.locator('.cm-content')).toContainText('setCount((value) => value + step)')
+  await expect(page.locator('.cm-content')).toContainText('Count is {count} (step {step})')
+  await expect(page.locator('.status.conflict')).toHaveCount(0)
+
+  await page.getByTestId('view-diff').click()
+  await expect(page.getByTestId('diff-view')).toContainText(
+    '-  return <button onClick={() => setCount(count + 1)}',
+  )
+  await expect(page.getByTestId('diff-view')).toContainText(
+    '+  return <button onClick={() => setCount((value) => value + step)}',
+  )
+})
+
+test('shows the file created by Write', async ({ page }) => {
+  await loadClaudeDemoPaused(page)
+  await seek(page, write.startMs)
+
+  await expect(page.getByTestId('code-path')).toHaveText(testPath)
+  await expect(page.getByTestId('file-change-position')).toHaveText('1/1')
+  await expect(page.getByTestId('session-change-position')).toHaveText('3/3')
+  await expect(page.locator('.cm-content')).toContainText('render(<Counter step={2} />)')
+  await expect(fileItem(page, testPath)).toHaveCount(1)
+  await expect(page.locator('.status.conflict')).toHaveCount(0)
+})

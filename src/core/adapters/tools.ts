@@ -2,6 +2,7 @@ import {
   asOptionalString,
   asString,
   isRecord,
+  type TextEdit,
   type TodoItem,
   type ToolCall,
 } from '../model'
@@ -26,6 +27,15 @@ function parseTodos(value: unknown): TodoItem[] {
   }))
 }
 
+function parseEdits(value: unknown): TextEdit[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(isRecord).map((edit) => ({
+    oldString: asString(pick(edit, 'oldString', 'old_string', 'oldText', 'old_text')),
+    newString: asString(pick(edit, 'newString', 'new_string', 'newText', 'new_text')),
+    replaceAll: pick(edit, 'replaceAll', 'replace_all') === true,
+  }))
+}
+
 export function mapTool(name: string, rawInput: unknown): ToolCall {
   const input = isRecord(rawInput) ? rawInput : {}
   const tool = name.toLowerCase()
@@ -45,6 +55,14 @@ export function mapTool(name: string, rawInput: unknown): ToolCall {
       oldString: asString(pick(input, 'oldString', 'old_string', 'oldText', 'old_text')),
       newString: asString(pick(input, 'newString', 'new_string', 'newText', 'new_text')),
       replaceAll: pick(input, 'replaceAll', 'replace_all') === true,
+    }
+  }
+
+  if (tool === 'multiedit' || tool === 'multi_edit' || tool === 'multi-edit') {
+    return {
+      name: 'multi_edit',
+      path: asString(pick(input, 'filePath', 'file_path', 'path')),
+      edits: parseEdits(pick(input, 'edits')),
     }
   }
 

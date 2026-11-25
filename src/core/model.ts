@@ -80,9 +80,16 @@ export interface TodoItem {
   priority?: string
 }
 
+export interface TextEdit {
+  oldString: string
+  newString: string
+  replaceAll: boolean
+}
+
 export type ToolCall =
   | { name: 'write_file'; path: string; content: string }
   | { name: 'edit_file'; path: string; oldString: string; newString: string; replaceAll: boolean }
+  | { name: 'multi_edit'; path: string; edits: TextEdit[] }
   | { name: 'bash'; command: string; workdir?: string }
   | { name: 'read_file'; path: string; content?: string }
   | { name: 'list_files'; path: string }
@@ -119,6 +126,8 @@ export function eventText(event: SessionEvent): string {
           return tool.content
         case 'edit_file':
           return `${tool.oldString}\n${tool.newString}`
+        case 'multi_edit':
+          return tool.edits.map((edit) => `${edit.oldString}\n${edit.newString}`).join('\n')
         case 'bash':
           return `${tool.command}\n${event.output ?? ''}`
         case 'search':

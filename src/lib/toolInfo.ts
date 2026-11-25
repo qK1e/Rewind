@@ -14,6 +14,13 @@ export function describeTool(tool: ToolCall): ToolInfo {
       return { label: 'write', target: tool.path, touchesFiles: true }
     case 'edit_file':
       return { label: 'edit', target: tool.path, touchesFiles: true }
+    case 'multi_edit':
+      return {
+        label: 'multi-edit',
+        target: tool.path,
+        detail: `${tool.edits.length} edit(s)`,
+        touchesFiles: true,
+      }
     case 'bash':
       return { label: 'bash', target: tool.command, detail: tool.workdir, touchesFiles: false }
     case 'read_file':
