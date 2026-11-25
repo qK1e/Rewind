@@ -1,6 +1,6 @@
 export const SESSION_FORMAT_VERSION = 1 as const
 
-export type SessionSource = 'opencode' | 'claude' | 'generic'
+export type SessionSource = 'opencode' | 'codex' | 'claude' | 'generic'
 
 export interface SessionMeta {
   id: string
@@ -49,6 +49,11 @@ export interface ReasoningEvent extends EventBase {
 
 export type ToolStatus = 'pending' | 'completed' | 'error'
 
+export interface ToolPatch {
+  path: string
+  diff: string
+}
+
 export interface ToolEvent extends EventBase {
   kind: 'tool'
   callId: string
@@ -56,6 +61,7 @@ export interface ToolEvent extends EventBase {
   status: ToolStatus
   output?: string
   patch?: string
+  patchChanges?: ToolPatch[]
   isError?: boolean
   durationMs?: number
 }

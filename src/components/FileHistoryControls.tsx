@@ -7,6 +7,7 @@ export interface ChangePosition {
 
 interface FileHistoryControlsProps {
   changeAvailable: boolean
+  contentAvailable?: boolean
   mode: FileViewMode
   onModeChange: (mode: FileViewMode) => void
   filePosition: ChangePosition | null
@@ -33,6 +34,7 @@ function positionLabel(position: ChangePosition | null): string {
 
 export function FileHistoryControls({
   changeAvailable,
+  contentAvailable = true,
   mode,
   onModeChange,
   filePosition,
@@ -57,6 +59,8 @@ export function FileHistoryControls({
               className={`mode-button${item.value === mode ? ' is-active' : ''}`}
               onClick={() => onModeChange(item.value)}
               aria-pressed={item.value === mode}
+              disabled={!contentAvailable && item.value !== 'diff'}
+              title={!contentAvailable && item.value !== 'diff' ? 'Содержимое недоступно: есть только diff' : undefined}
               data-testid={`view-${item.value}`}
             >
               {item.label}

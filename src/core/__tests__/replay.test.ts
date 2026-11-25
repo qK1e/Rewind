@@ -304,6 +304,31 @@ describe('file change helpers', () => {
     expect(replay.steps.map(isFileChange)).toEqual([false, true, true, false])
   })
 
+  it('counts patch-only steps as file changes', () => {
+    const replay = buildReplay(
+      sessionOf([
+        { kind: 'user_message', id: 'u', ts: 0, text: 'hi' },
+        {
+          kind: 'tool',
+          id: 'p1',
+          ts: 1,
+          callId: 'c1',
+          status: 'completed',
+          tool: { name: 'other', rawTool: 'apply_patch', raw: '*** Begin Patch' },
+          patch: '@@ -1 +1 @@\n-a\n+b',
+          patchChanges: [{ path: 'C:/work/src/a.ts', diff: '@@ -1 +1 @@\n-a\n+b' }],
+        },
+        { kind: 'assistant_message', id: 'a', ts: 2, text: 'done' },
+      ]),
+      DEFAULT_TIMING,
+    )
+
+    expect(replay.steps.map(isFileChange)).toEqual([false, true, false])
+    expect(sessionChangeIndices(replay.steps)).toEqual([1])
+    expect(fileChangeIndices(replay.steps, 'C:/work/src/a.ts')).toEqual([1])
+    expect(fileChangeIndices(replay.steps, 'C:/work/src/b.ts')).toEqual([])
+  })
+
   it('lists changes for a specific file and for the whole session', () => {
     const replay = buildReplay(sampleSession(), DEFAULT_TIMING)
     expect(fileChangeIndices(replay.steps, 'src/a.ts')).toEqual([1, 2])

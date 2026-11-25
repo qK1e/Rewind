@@ -1,4 +1,5 @@
 import type { ToolCall } from '../core/model'
+import { parseApplyPatch } from '../core/adapters/codexPatches'
 
 export interface ToolInfo {
   label: string
@@ -32,7 +33,16 @@ export function describeTool(tool: ToolCall): ToolInfo {
         target: `${tool.todos.length} item(s)`,
         touchesFiles: false,
       }
-    default:
+    default: {
+      if (tool.rawTool === 'apply_patch') {
+        const files = typeof tool.raw === 'string' ? parseApplyPatch(tool.raw).length : 0
+        return {
+          label: 'patch',
+          target: files > 0 ? `${files} файл(ов)` : '',
+          touchesFiles: true,
+        }
+      }
       return { label: tool.rawTool, target: '', touchesFiles: false }
+    }
   }
 }

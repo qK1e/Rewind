@@ -6,7 +6,13 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 
-import { loadOpencodeSession } from '../sessionLoader'
+import {
+  loadOpencodeSession,
+  loadCodexSession,
+  sessionKeyId,
+  sessionKeySource,
+  sessionOptionKey,
+} from '../sessionLoader'
 
 function raw(): OpencodeRawSession {
   return {
@@ -104,5 +110,117 @@ describe('loadOpencodeSession', () => {
 
     expect(session.fsDeltas).toBeUndefined()
     expect(invoke).toHaveBeenCalledTimes(1)
+  })
+})
+
+function codexText() {
+  return [
+    {
+      timestamp: '2026-07-08T09:00:00.000Z',
+      type: 'session_meta',
+      payload: { id: 'codex-1', cwd: 'C:\\work\\demo' },
+    },
+    {
+      timestamp: '2026-07-08T09:00:01.000Z',
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call',
+        name: 'apply_patch',
+        call_id: 'call_1',
+        input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-one\n+two\n*** End Patch',
+      },
+    },
+    {
+      timestamp: '2026-07-08T09:00:02.000Z',
+      type: 'event_msg',
+      payload: {
+        type: 'patch_apply_end',
+        call_id: 'call_1',
+        success: true,
+        changes: {
+          'C:\\work\\demo\\src\\a.ts': { type: 'update', unified_diff: '@@ -1 +1 @@\n-one\n+two' },
+        },
+      },
+    },
+  ]
+    .map((record) => JSON.stringify(record))
+    .join('\n')
+}
+
+describe('loadCodexSession', () => {
+  beforeEach(() => {
+    invoke.mockReset()
+  })
+
+  it('attaches reconstructed deltas when the base content is known', async () => {
+    const text = [
+      codexText(),
+      JSON.stringify({
+        timestamp: '2026-07-08T09:00:03.000Z',
+        type: 'response_item',
+        payload: {
+          type: 'custom_tool_call',
+          name: 'apply_patch',
+          call_id: 'call_2',
+          input: '*** Begin Patch\n*** Add File: src/b.ts\n+one\n*** End Patch',
+        },
+      }),
+      JSON.stringify({
+        timestamp: '2026-07-08T09:00:04.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'patch_apply_end',
+          call_id: 'call_2',
+          success: true,
+          changes: {
+            'C:\\work\\demo\\src\\b.ts': { type: 'add', unified_diff: '@@ -0,0 +1 @@\n+one' },
+          },
+        },
+      }),
+    ].join('\n')
+
+    invoke.mockResolvedValue(text)
+    const session = await loadCodexSession('C:\\work\\rollout-1.jsonl')
+
+    expect(invoke).toHaveBeenCalledWith('load_text_session', { path: 'C:\\work\\rollout-1.jsonl' })
+    expect(session.source).toBe('codex')
+    expect(session.fsDeltas).toHaveLength(1)
+    expect(session.fsDeltas?.[0].files[0]).toMatchObject({
+      path: 'C:/work/demo/src/b.ts',
+      kind: 'create',
+      after: 'one\n',
+    })
+  })
+
+  it('leaves fsDeltas undefined when the base content is unknown', async () => {
+    invoke.mockResolvedValue(codexText())
+    const session = await loadCodexSession('C:\\work\\rollout-2.jsonl')
+
+    expect(session.fsDeltas).toBeUndefined()
+    expect(session.events).toHaveLength(1)
+    if (session.events[0].kind === 'tool') {
+      expect(session.events[0].patch).toContain('-one')
+      expect(session.events[0].patchChanges?.map((change) => change.path)).toEqual([
+        'C:/work/demo/src/a.ts',
+      ])
+    }
+  })
+})
+
+describe('session keys', () => {
+  it('round-trips the codex source and path', () => {
+    const key = sessionOptionKey({
+      id: 'C:\\work\\rollout-1.jsonl',
+      source: 'codex',
+      title: 'Codex',
+    })
+    expect(key).toBe('codex:C:\\work\\rollout-1.jsonl')
+    expect(sessionKeySource(key)).toBe('codex')
+    expect(sessionKeyId(key)).toBe('C:\\work\\rollout-1.jsonl')
+  })
+
+  it('returns null for keys without a known source', () => {
+    expect(sessionKeySource('session-3')).toBeNull()
+    expect(sessionKeyId('session-3')).toBe('session-3')
   })
 })

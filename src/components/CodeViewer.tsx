@@ -19,6 +19,7 @@ interface CodeViewerProps {
   mode: FileViewMode
   before: string | null
   diffText: string | null
+  contentUnavailable?: boolean
   history?: ReactNode
 }
 
@@ -32,6 +33,7 @@ export function CodeViewer({
   mode,
   before,
   diffText,
+  contentUnavailable = false,
   history,
 }: CodeViewerProps) {
   const changeView = before !== null
@@ -52,6 +54,7 @@ export function CodeViewer({
         </span>
         {showTyping ? <span className="badge typing">печатает…</span> : null}
         {conflict ? <span className="badge warn">конфликт патча</span> : null}
+        {contentUnavailable ? <span className="badge warn">только diff</span> : null}
         {showDiff && diffText ? <span className="badge diff">unified diff</span> : null}
         {diff && diff.added > 0 ? <span className="badge add">+{diff.added}</span> : null}
         {diff && diff.removed > 0 ? <span className="badge del">−{diff.removed}</span> : null}

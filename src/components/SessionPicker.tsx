@@ -1,4 +1,5 @@
 import type { SessionMeta } from '../core/model'
+import { sessionOptionKey } from '../core/sessionLoader'
 import { formatRelative } from '../lib/format'
 
 interface SessionPickerProps {
@@ -7,8 +8,14 @@ interface SessionPickerProps {
   loading: boolean
   onDemo: () => void
   onOpenFile: () => void
-  onSelectSession: (id: string) => void
+  onSelectSession: (key: string) => void
 }
+
+const GROUPS = [
+  { source: 'opencode', label: 'opencode' },
+  { source: 'codex', label: 'Codex' },
+  { source: 'claude', label: 'Claude Code' },
+] as const
 
 export function SessionPicker({
   sessions,
@@ -18,6 +25,14 @@ export function SessionPicker({
   onOpenFile,
   onSelectSession,
 }: SessionPickerProps) {
+  const groups = GROUPS.map((group) => ({
+    ...group,
+    sessions: sessions.filter((session) => session.source === group.source),
+  })).filter((group) => group.sessions.length > 0)
+
+  const placeholder =
+    groups.length === 0 ? 'Локальных сессий нет' : 'Выбрать локальную сессию…'
+
   return (
     <div className="session-picker">
       <button
@@ -40,15 +55,19 @@ export function SessionPicker({
               event.target.value = ''
             }}
             disabled={loading || sessions.length === 0}
-            title="Сессии opencode"
+            title="Сессии opencode и Codex"
           >
             <option value="" disabled>
-              {sessions.length === 0 ? 'Сессий opencode нет' : 'Выбрать сессию opencode…'}
+              {placeholder}
             </option>
-            {sessions.map((session) => (
-              <option key={session.id} value={session.id}>
-                {session.title} — {formatRelative(session.updatedAt)}
-              </option>
+            {groups.map((group) => (
+              <optgroup key={group.source} label={group.label}>
+                {group.sessions.map((session) => (
+                  <option key={sessionOptionKey(session)} value={sessionOptionKey(session)}>
+                    {session.title} — {formatRelative(session.updatedAt)}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
           <button type="button" className="ghost-button" onClick={onOpenFile} disabled={loading}>

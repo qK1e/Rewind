@@ -1,3 +1,4 @@
+mod codex;
 mod opencode;
 mod snapshot;
 
@@ -10,6 +11,7 @@ pub fn run() {
             opencode::opencode_list_sessions,
             opencode::opencode_load_session,
             opencode::load_text_session,
+            codex::codex_list_sessions,
             snapshot::opencode_snapshot_delta,
             snapshot::opencode_snapshot_tree,
         ])

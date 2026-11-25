@@ -173,7 +173,9 @@ export function stepFraction(step: ReplayStep, timeMs: number): number {
 }
 
 export function isFileChange(step: ReplayStep): boolean {
-  return (step.fsDelta?.files.length ?? 0) > 0 || step.fs !== null
+  const patched =
+    step.event.kind === 'tool' && (step.event.patchChanges?.length ?? 0) > 0
+  return (step.fsDelta?.files.length ?? 0) > 0 || step.fs !== null || patched
 }
 
 export function fileChangeIndices(steps: ReplayStep[], path: string | null): number[] {
@@ -182,8 +184,11 @@ export function fileChangeIndices(steps: ReplayStep[], path: string | null): num
   const indices: number[] = []
   steps.forEach((step, index) => {
     const deltaHit = deltaHasPath(step.fsDelta, target)
+    const patchHit =
+      step.event.kind === 'tool' &&
+      (step.event.patchChanges?.some((change) => normalizePath(change.path) === target) ?? false)
     const fsHit = step.fs !== null && normalizePath(step.fs.path) === target
-    if (deltaHit || fsHit) indices.push(index)
+    if (deltaHit || patchHit || fsHit) indices.push(index)
   })
   return indices
 }

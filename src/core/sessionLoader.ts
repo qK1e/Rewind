@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { parseClaudeTranscript } from './adapters/claude'
+import { buildCodexSession, parseCodexRecords } from './adapters/codex'
+import { buildCodexDeltas } from './adapters/codexPatches'
 import { parseGenericSession, parseSessionText } from './adapters/generic'
 import {
   buildOpencodeSnapshotPlan,
@@ -18,6 +20,17 @@ interface OpencodeSessionSummary {
   updatedAt: number
 }
 
+export interface CodexSessionSummary {
+  id: string
+  path: string
+  title: string
+  directory: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type SessionListItem = SessionMeta
+
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
@@ -27,7 +40,7 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || 'session'
 }
 
-export async function listOpencodeSessions(): Promise<SessionMeta[]> {
+export async function listOpencodeSessions(): Promise<SessionListItem[]> {
   if (!isTauriRuntime()) return []
   const rows = await invoke<OpencodeSessionSummary[]>('opencode_list_sessions')
   return rows.map((row) => ({
@@ -38,6 +51,37 @@ export async function listOpencodeSessions(): Promise<SessionMeta[]> {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }))
+}
+
+export async function listCodexSessions(): Promise<SessionListItem[]> {
+  if (!isTauriRuntime()) return []
+  const rows = await invoke<CodexSessionSummary[]>('codex_list_sessions')
+  return rows.map((row) => ({
+    id: row.path,
+    source: 'codex',
+    title: row.title.trim() || 'Codex session',
+    directory: row.directory,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }))
+}
+
+export function sessionOptionKey(session: SessionMeta): string {
+  return `${session.source}:${session.id}`
+}
+
+export function sessionKeySource(key: string): SessionSource | null {
+  const separator = key.indexOf(':')
+  if (separator <= 0) return null
+  const source = key.slice(0, separator)
+  return source === 'opencode' || source === 'codex' || source === 'claude' || source === 'generic'
+    ? source
+    : null
+}
+
+export function sessionKeyId(key: string): string {
+  const separator = key.indexOf(':')
+  return separator < 0 ? key : key.slice(separator + 1)
 }
 
 async function loadOpencodeDeltas(raw: OpencodeRawSession): Promise<FsDelta[]> {
@@ -74,9 +118,19 @@ export async function loadSessionFromPath(
   path: string,
   source: SessionSource = 'generic',
 ): Promise<Session> {
+  if (source === 'codex') return loadCodexSession(path)
   const text = await invoke<string>('load_text_session', { path })
   if (source === 'claude') return parseClaudeTranscript(text, baseName(path))
   return parseSessionText(text, baseName(path))
+}
+
+export async function loadCodexSession(path: string): Promise<Session> {
+  const text = await invoke<string>('load_text_session', { path })
+  const records = parseCodexRecords(text)
+  const session = buildCodexSession(records, baseName(path))
+  const deltas = buildCodexDeltas(session, records)
+  if (deltas.length > 0) session.fsDeltas = deltas
+  return session
 }
 
 export async function pickSessionFile(): Promise<string | null> {
@@ -90,6 +144,7 @@ export async function pickSessionFile(): Promise<string | null> {
 
 export function detectSource(path: string): SessionSource {
   const lower = path.toLowerCase()
+  if (baseName(lower).startsWith('rollout-')) return 'codex'
   return lower.endsWith('.jsonl') || lower.endsWith('.ndjson') ? 'claude' : 'generic'
 }
 

@@ -29,12 +29,16 @@ import { buildUnifiedDiff, changedLineNumbers, unifiedDiffStats } from './lib/di
 import {
   detectSource,
   isTauriRuntime,
+  listCodexSessions,
   listOpencodeSessions,
+  loadCodexSession,
   loadDemoSession,
   loadLegacyDemoSession,
   loadOpencodeSession,
   loadSessionFromPath,
   pickSessionFile,
+  sessionKeyId,
+  sessionKeySource,
 } from './core/sessionLoader'
 import { usePlayer } from './hooks/usePlayer'
 
@@ -96,11 +100,21 @@ function App() {
 
   useEffect(() => {
     if (!isTauri) return
-    listOpencodeSessions()
-      .then(setSessions)
-      .catch((cause: unknown) => {
+    const loadSessions = async () => {
+      const [opencode, codex] = await Promise.allSettled([
+        listOpencodeSessions(),
+        listCodexSessions(),
+      ])
+      const merged: SessionMeta[] = []
+      if (opencode.status === 'fulfilled') merged.push(...opencode.value)
+      if (codex.status === 'fulfilled') merged.push(...codex.value)
+      setSessions(merged)
+      if (opencode.status === 'rejected') {
+        const cause = opencode.reason
         setError(cause instanceof Error ? cause.message : String(cause))
-      })
+      }
+    }
+    void loadSessions()
   }, [isTauri])
 
   useEffect(() => {
@@ -118,6 +132,21 @@ function App() {
     if (!path) return
     await load(() => loadSessionFromPath(path, detectSource(path)))
   }, [load])
+
+  const openSession = useCallback(
+    (key: string) => {
+      const source = sessionKeySource(key)
+      const id = sessionKeyId(key)
+      if (source === 'codex') {
+        void load(() => loadCodexSession(id))
+        return
+      }
+      if (source === 'opencode' || source === null) {
+        void load(() => loadOpencodeSession(id))
+      }
+    },
+    [load],
+  )
 
   const replay = player.replay
   const activeIndex = replay ? activeStepIndex(replay.steps, player.time) : -1
@@ -166,7 +195,27 @@ function App() {
   const output = bashEvent?.kind === 'tool' ? (bashEvent.output ?? null) : null
   const isError = bashEvent?.kind === 'tool' ? (bashEvent.isError ?? false) : false
 
-  const filePaths = [...files.keys()].sort()
+  const patchOnlyPaths = useMemo(() => {
+    if (!replay) return new Set<string>()
+    const paths = new Set<string>()
+    const last = activeIndex < 0 ? 0 : activeIndex
+    for (let index = 0; index < last; index += 1) {
+      const event = replay.steps[index].event
+      if (event.kind !== 'tool') continue
+      for (const change of event.patchChanges ?? []) {
+        if (!files.has(change.path)) paths.add(change.path)
+      }
+    }
+    const current = activeStep?.event
+    if (current?.kind === 'tool') {
+      for (const change of current.patchChanges ?? []) {
+        if (!files.has(change.path)) paths.add(change.path)
+      }
+    }
+    return paths
+  }, [replay, activeIndex, activeStep, files])
+
+  const filePaths = [...new Set([...files.keys(), ...patchOnlyPaths])].sort()
   const reconstructedPaths = deltaPaths(activeStep?.fsDelta ?? null)
   const hasReconstruction = reconstructedPaths.length > 0
   const fsPath = activeStep?.fs?.path ?? null
@@ -178,33 +227,57 @@ function App() {
       ? fsPath
       : (deltaPath ?? activeStep?.seed?.path ?? null)
   const autoPath = activeFile
-  const manualPath =
-    selection && selection.autoPath === autoPath && files.has(selection.path)
-      ? selection.path
-      : null
   const conflict = Boolean(activeStep?.conflict && !hasReconstruction)
-  const patch =
-    activeStep?.event.kind === 'tool' && conflict ? (activeStep.event.patch ?? null) : null
+  const stepEvent = activeStep?.event
+  const stepPatch = stepEvent?.kind === 'tool' ? (stepEvent.patch ?? null) : null
+  const stepPatchChanges = stepEvent?.kind === 'tool' ? (stepEvent.patchChanges ?? []) : []
+  const patchCandidates = stepPatchChanges.map((change) => change.path)
+  const patchAvailable = Boolean(stepPatch && (conflict || !activeStep?.fsDelta))
+  const patchPath =
+    patchCandidates.find((path) => files.has(path)) ?? patchCandidates[0] ?? null
   const autoDelta = deltaFileForPath(activeStep?.fsDelta ?? null, autoPath)
   const autoVisible = Boolean(
     autoPath && (files.has(autoPath) || conflict || autoDelta?.kind === 'delete'),
   )
+  const selectedPath =
+    selection && selection.autoPath === autoPath &&
+    (files.has(selection.path) || patchCandidates.includes(selection.path))
+      ? selection.path
+      : null
   const displayPath =
-    manualPath ?? (autoVisible ? autoPath : (filePaths[0] ?? null))
+    selectedPath ??
+    (autoVisible
+      ? autoPath
+      : (patchPath ??
+        filePaths.find((path) => files.has(path)) ??
+        patchCandidates[0] ??
+        filePaths[0] ??
+        null))
   const activeDelta = deltaFileForPath(activeStep?.fsDelta ?? null, displayPath)
+  const patch = !patchAvailable
+    ? null
+    : stepPatchChanges.length > 0
+      ? (stepPatchChanges.find((change) => change.path === displayPath)?.diff ?? null)
+      : stepPatch
   const typing = Boolean(
     activeStep?.fs && !conflict && fraction < 1 && (player.playing || fraction > 0),
   )
   const activeChange = Boolean(
-    activeDelta || (activeStep?.fs && activeStep.fs.path === displayPath),
+    activeDelta || (activeStep?.fs && activeStep.fs.path === displayPath) || patch,
+  )
+  const patchOnly = Boolean(
+    patch && !activeDelta && !(activeStep?.fs && activeStep.fs.path === displayPath),
   )
   const beforeContent = activeChange
     ? activeDelta
       ? (activeDelta.before ?? '')
       : activeStep?.fs
         ? activeStep.fs.before
-        : null
+        : patch
+          ? ''
+          : null
     : null
+  const effectiveMode: FileViewMode = patchOnly ? 'diff' : viewMode
   const diffText = useMemo(() => {
     if (!activeChange || !displayPath) return null
     if (activeDelta) {
@@ -215,7 +288,7 @@ function App() {
         activeDelta.after ?? '',
       )
     }
-    if (activeStep?.conflict) return patch
+    if (patch) return patch
     if (!activeStep?.fs) return null
     return buildUnifiedDiff(displayPath, activeStep.fs.before, activeStep.fs.after)
   }, [activeChange, activeDelta, activeStep, displayPath, patch])
@@ -308,7 +381,7 @@ function App() {
           loading={loading}
           onDemo={() => load(loadDemoSession)}
           onOpenFile={openFile}
-          onSelectSession={(id) => load(() => loadOpencodeSession(id))}
+          onSelectSession={openSession}
         />
         <div className="session-meta">
           {player.session ? (
@@ -364,13 +437,15 @@ function App() {
             conflict={conflict}
             diff={diff}
             changedLines={changedLines}
-            mode={viewMode}
+            mode={effectiveMode}
             before={beforeContent}
             diffText={diffText}
+            contentUnavailable={patchOnly}
             history={
               <FileHistoryControls
                 changeAvailable={activeChange}
-                mode={viewMode}
+                contentAvailable={!patchOnly}
+                mode={effectiveMode}
                 onModeChange={setViewMode}
                 filePosition={filePosition}
                 sessionPosition={sessionPosition}
@@ -399,6 +474,7 @@ function App() {
         <div className="right-column">
           <FileTree
             files={files}
+            patchOnlyPaths={patchOnlyPaths}
             selectedPath={displayPath}
             activePath={activeFile}
             onSelect={(path) => setSelection({ path, autoPath })}
@@ -407,8 +483,8 @@ function App() {
             <div className="onboarding">
               <h2>Воспроизведите сессию агента</h2>
               <p>
-                Загрузите лог opencode, Claude Code или универсальный JSON и посмотрите, как код
-                писался шаг за шагом.
+                Загрузите лог opencode, Codex, Claude Code или универсальный JSON и посмотрите, как
+                код писался шаг за шагом.
               </p>
               <button type="button" className="primary-button" onClick={() => load(loadDemoSession)}>
                 Запустить демо
