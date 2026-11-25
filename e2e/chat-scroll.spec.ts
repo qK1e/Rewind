@@ -112,7 +112,8 @@ test('follows active tool output and leaves inactive output alone', async ({ pag
   await page.waitForTimeout(800)
   const held = await metrics(row)
   expect(held.scrollTop).toBeLessThan(5)
-  expect(held.scrollHeight).toBeGreaterThan(grown.scrollHeight)
+  // Console output is revealed almost instantly now, so it may already be complete.
+  expect(held.scrollHeight).toBeGreaterThanOrEqual(grown.scrollHeight)
 
   await page.getByTestId('play-toggle').click()
   await seek(page, editAfterBash.startMs + editAfterBash.durationMs * 0.5)

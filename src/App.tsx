@@ -19,8 +19,8 @@ import {
   fileChangeIndices,
   filesAt,
   findChangeIndex,
+  revealFraction,
   sessionChangeIndices,
-  stepFraction,
   type Replay,
 } from './core/engine/replay'
 import { typedContent } from './core/engine/typing'
@@ -151,7 +151,7 @@ function App() {
   const replay = player.replay
   const activeIndex = replay ? activeStepIndex(replay.steps, player.time) : -1
   const activeStep = replay && activeIndex >= 0 ? replay.steps[activeIndex] : null
-  const fraction = activeStep ? stepFraction(activeStep, player.time) : 0
+  const fraction = activeStep ? revealFraction(activeStep, player.time) : 0
   const stepPosition =
     replay && activeIndex >= 0
       ? { current: activeIndex + 1, total: replay.steps.length }
@@ -185,7 +185,12 @@ function App() {
 
   const bashIndex = findLastBashIndex(replay, activeIndex)
   const bashStep = replay && bashIndex >= 0 ? replay.steps[bashIndex] : null
-  const bashFraction = bashIndex >= 0 && bashIndex === activeIndex ? fraction : 1
+  const bashFraction =
+    bashStep && bashIndex === activeIndex
+      ? player.playing
+        ? revealFraction(bashStep, player.time)
+        : 1
+      : 1
 
   const bashEvent = bashStep?.event
   const command =

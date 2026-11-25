@@ -8,6 +8,8 @@ export interface TimingOptions {
   minStepMs: number
   maxStepMs: number
   maxGapMs: number
+  consoleStepMs: number
+  consoleRevealMs: number
 }
 
 export const DEFAULT_TIMING: TimingOptions = {
@@ -16,12 +18,19 @@ export const DEFAULT_TIMING: TimingOptions = {
   minStepMs: 180,
   maxStepMs: 5000,
   maxGapMs: 4000,
+  consoleStepMs: 320,
+  consoleRevealMs: 120,
 }
 
 export interface ScheduledStep {
   event: SessionEvent
   startMs: number
   durationMs: number
+  revealMs: number
+}
+
+export function isConsoleEvent(event: SessionEvent): boolean {
+  return event.kind === 'tool' && event.tool.name === 'bash'
 }
 
 export function estimateDuration(text: string, options: TimingOptions): number {
@@ -37,8 +46,12 @@ export function buildSchedule(
   let cursor = 0
 
   events.forEach((event, index) => {
+    const consoleEvent = isConsoleEvent(event)
     let duration: number
-    if (options.mode === 'real') {
+
+    if (consoleEvent && options.mode !== 'real') {
+      duration = options.consoleStepMs
+    } else if (options.mode === 'real') {
       const next = events[index + 1]
       duration = next
         ? Math.min(options.maxGapMs, Math.max(options.minStepMs, next.ts - event.ts))
@@ -47,7 +60,11 @@ export function buildSchedule(
       duration = estimateDuration(eventText(event), options)
     }
 
-    schedule.push({ event, startMs: cursor, durationMs: duration })
+    const revealMs = consoleEvent
+      ? Math.min(duration, options.consoleRevealMs)
+      : duration
+
+    schedule.push({ event, startMs: cursor, durationMs: duration, revealMs })
     cursor += duration
   })
 

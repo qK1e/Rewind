@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { ReplayStep } from '../core/engine/replay'
-import { stepFraction } from '../core/engine/replay'
+import { isConsoleStep, revealFraction } from '../core/engine/replay'
 import { revealText } from '../core/engine/typing'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { describeTool } from '../lib/toolInfo'
@@ -75,8 +75,11 @@ export function ChatPanel({
           if (index > activeIndex) return null
           const event = step.event
           const isActive = index === activeIndex
-          const rawFraction = isActive ? stepFraction(step, time) : 1
-          const fraction = isActive && rawFraction === 0 && !playing ? 1 : rawFraction
+          const rawFraction = isActive ? revealFraction(step, time) : 1
+          const fraction =
+            isActive && !playing && (rawFraction === 0 || isConsoleStep(step))
+              ? 1
+              : rawFraction
           const selectStep = isActive ? undefined : () => handleStepClick(index)
           const clickableClass = isActive ? '' : ' is-clickable'
           const selectTitle = isActive ? undefined : 'Перейти к шагу'

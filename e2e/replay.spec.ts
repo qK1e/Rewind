@@ -193,3 +193,38 @@ test('scrolls a large file to the edit being typed', async ({ page }) => {
 
   expect(editVisible).toBe(true)
 })
+
+test('shows console output almost instantly', async ({ page }) => {
+  await page.goto('/?demo=1')
+  await expect(page.getByTestId('session-title')).toContainText('Demo', { timeout: 20_000 })
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+
+  const output = 'Test Files  1 passed (1)'
+  const rows = page.locator('.xterm-rows')
+
+  await seek(page, coverageCreate.startMs)
+  await expect(rows).toContainText(output)
+
+  await page.getByTestId('play-toggle').click()
+  await expect(rows).toContainText(output, { timeout: 500 })
+})
+
+test('offers high playback speeds and keeps the selection', async ({ page }) => {
+  await page.goto('/?demo=1')
+  await expect(page.getByTestId('session-title')).toContainText('Demo', { timeout: 20_000 })
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+
+  await expect(page.getByTestId('speed-8')).toBeVisible()
+  await expect(page.getByTestId('speed-16')).toBeVisible()
+
+  await page.getByTestId('speed-16').click()
+  await expect(page.getByTestId('speed-16')).toHaveClass(/is-active/)
+
+  await seek(page, firstWrite.startMs + 10)
+  await expect(page.getByTestId('speed-16')).toHaveClass(/is-active/)
+
+  await page.getByTestId('step-next').click()
+  await expect(page.getByTestId('speed-16')).toHaveClass(/is-active/)
+})

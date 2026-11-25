@@ -6,11 +6,14 @@ import {
   fileChangeIndices,
   filesAt,
   findChangeIndex,
+  isConsoleStep,
   isFileChange,
+  revealFraction,
   sessionChangeIndices,
+  stepFraction,
   type Replay,
 } from '../engine/replay'
-import { DEFAULT_TIMING } from '../engine/timing'
+import { buildSchedule, DEFAULT_TIMING } from '../engine/timing'
 import { createDemoSession } from '../demo/demoSession'
 import { parseClaudeTranscript } from '../adapters/claude'
 import { parseSessionText } from '../adapters/generic'
@@ -384,6 +387,54 @@ describe('file change helpers', () => {
 
     expect(sessionChangeIndices(replay.steps)).toEqual([1])
     expect(fileChangeIndices(replay.steps, 'src/existing.ts')).toEqual([1])
+  })
+})
+
+describe('revealFraction', () => {
+  it('reveals console output within its own window', () => {
+    const replay = buildReplay(sampleSession(), DEFAULT_TIMING)
+    const step = replay.steps[3]
+
+    expect(isConsoleStep(step)).toBe(true)
+    expect(step.revealMs).toBe(DEFAULT_TIMING.consoleRevealMs)
+    expect(revealFraction(step, step.startMs - 50)).toBe(0)
+    expect(revealFraction(step, step.startMs)).toBe(0)
+    expect(revealFraction(step, step.startMs + step.revealMs / 2)).toBe(0.5)
+    expect(revealFraction(step, step.startMs + step.revealMs)).toBe(1)
+    expect(revealFraction(step, step.startMs + step.durationMs + 1000)).toBe(1)
+  })
+
+  it('matches stepFraction for non-console steps', () => {
+    const replay = buildReplay(sampleSession(), DEFAULT_TIMING)
+    const step = replay.steps[1]
+
+    expect(isConsoleStep(step)).toBe(false)
+    expect(step.revealMs).toBe(step.durationMs)
+
+    for (const progress of [0, 0.25, 0.5, 1]) {
+      const at = step.startMs + step.durationMs * progress
+      expect(revealFraction(step, at)).toBe(stepFraction(step, at))
+    }
+  })
+
+  it('settles immediately when the reveal budget is zero', () => {
+    const [step] = buildSchedule(
+      [
+        {
+          kind: 'tool',
+          id: 'b',
+          ts: 0,
+          callId: 'call-b',
+          tool: { name: 'bash', command: 'ls' },
+          status: 'completed',
+          output: 'x',
+        },
+      ],
+      { ...DEFAULT_TIMING, consoleRevealMs: 0 },
+    )
+
+    expect(step.revealMs).toBe(0)
+    expect(revealFraction(step, step.startMs)).toBe(1)
   })
 })
 
