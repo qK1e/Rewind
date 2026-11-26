@@ -1,13 +1,15 @@
 {
   "name": "reviewviewer",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "check": "npm run typecheck && npm run lint && npm test",
     "lint": "oxlint",
     "preview": "vite preview",
+    "release:build": "npm run build && npm run tauri build",
     "tauri": "tauri",
     "test": "vitest run",
     "test:e2e": "playwright test",

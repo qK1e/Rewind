@@ -89,6 +89,41 @@ npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+## Проверки и CI
+
+На каждый push и pull request GitHub Actions (`.github/workflows/ci.yml`) на `windows-latest` выполняет `npm ci`, проверку согласованности версий, `typecheck`, `lint`, unit-тесты, сборку фронтенда, Playwright e2e на системном Edge и `cargo test`. Устаревшие прогоны отменяются через `concurrency`.
+
+Локальный эквивалент CI:
+
+```bash
+npm run check                                  # typecheck + lint + unit
+npm run build
+npm run test:e2e
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+Playwright использует установленный Edge (`channel: 'msedge'`), поэтому `npx playwright install` не нужен.
+
+## Сборка и релиз
+
+Установщики собираются локально:
+
+```bash
+npm run release:build   # build + tauri build → MSI и NSIS
+```
+
+Результат — `src-tauri/target/release/bundle/msi/*.msi` и `src-tauri/target/release/bundle/nsis/*-setup.exe`.
+
+Релиз запускается пушем тега `vX.Y.Z` (например, `v0.1.0`). Workflow `.github/workflows/release.yml`:
+
+1. проверяет, что версия тега, `package.json` и `src-tauri/tauri.conf.json` совпадают;
+2. собирает бандлы под `x86_64-pc-windows-msvc`;
+3. создаёт **черновой** GitHub Release с MSI, NSIS и `SHA256SUMS.txt`.
+
+Черновик нужно проверить и опубликовать вручную. Установщики не подписаны, поэтому SmartScreen может показать предупреждение. Единственный секрет — встроенный `GITHUB_TOKEN`; внешние секреты не требуются.
+
+Версия хранится в `package.json` и синхронизируется с `src-tauri/tauri.conf.json`; CI падает при расхождении.
+
 ## Архитектура
 
 ```
@@ -135,7 +170,7 @@ e2e/                  Playwright-сценарии
 - Diff строится по общему префиксу и суффиксу (без LCS), поэтому далёкие изменения попадают в один крупный хунк.
 - Claude Code: контент частичного `Read` не используется для засева ФС; полный `Read` засевает файл.
 - Путь к БД opencode фиксирован (кроме env override); схема может меняться между версиями opencode.
-- Нет установщиков, автообновления и CI.
+- Установщики не подписаны: SmartScreen показывает предупреждение, автообновления нет. Релиз публикуется черновиком и требует ручного подтверждения.
 - Браузерный режим умеет только демо; локальные сессии — только в Tauri.
 
 ## План
@@ -157,6 +192,5 @@ e2e/                  Playwright-сценарии
 - Экспорт/шеринг сессии в `session.v1`.
 
 ### Релиз
-- `tauri build` → NSIS/MSI, автоподпись и автообновление.
-- CI (GitHub Actions): typecheck, lint, unit, e2e, cargo test, сборка.
+- Подпись установщиков и автообновление.
 - Desktop e2e через `tauri-driver` + msedgedriver (реальные invoke-команды и SQLite).
