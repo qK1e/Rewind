@@ -10,9 +10,14 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init());
 
     // MCP bridge is development-only and must never ship in release builds.
+    // Bound to localhost so the automation socket is not reachable from the network.
     #[cfg(debug_assertions)]
     {
-        builder = builder.plugin(tauri_plugin_mcp_bridge::init());
+        builder = builder.plugin(
+            tauri_plugin_mcp_bridge::Builder::new()
+                .bind_address("127.0.0.1")
+                .build(),
+        );
     }
 
     builder
