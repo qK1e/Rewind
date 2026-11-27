@@ -643,6 +643,19 @@
   gap: 8px;
 }
 
+.chat-spacer {
+  flex: none;
+  pointer-events: none;
+}
+
+.chat-spacer-top {
+  margin-bottom: -8px;
+}
+
+.chat-spacer-bottom {
+  margin-top: -8px;
+}
+
 .empty-hint {
   color: var(--text-faint);
   font-size: 12px;
@@ -1115,6 +1128,7 @@
 }
 
 .file-tree {
+  --file-row-height: 34px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1127,6 +1141,14 @@
   padding: 6px;
   overflow-y: auto;
   flex: 1;
+}
+
+.file-tree li {
+  height: var(--file-row-height);
+}
+
+.file-spacer {
+  pointer-events: none;
 }
 
 .file-item {
