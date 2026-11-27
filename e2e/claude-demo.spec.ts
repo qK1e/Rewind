@@ -16,14 +16,20 @@ const readIndex = stepIndex('cd-read')
 const editIndex = stepIndex('cd-edit')
 const multiIndex = stepIndex('cd-multi')
 const writeIndex = stepIndex('cd-write')
+const rmIndex = stepIndex('cd-rm')
+const notebookIndex = stepIndex('cd-notebook')
 
 const read = replay.steps[readIndex]
 const edit = replay.steps[editIndex]
 const multi = replay.steps[multiIndex]
 const write = replay.steps[writeIndex]
+const rm = replay.steps[rmIndex]
+const notebook = replay.steps[notebookIndex]
 
 const counterPath = 'C:/work/claude-demo/src/Counter.tsx'
 const testPath = 'C:/work/claude-demo/src/Counter.test.tsx'
+const snapshotPath = 'C:/work/claude-demo/src/Counter.snapshot.tsx'
+const notebookPath = 'C:/work/claude-demo/notebooks/analysis.ipynb'
 
 function fileItem(page: Page, path: string) {
   return page.locator(`[data-testid="file-item"][data-path="${path}"]`)
@@ -68,7 +74,7 @@ test('shows Edit and MultiEdit changes without conflicts', async ({ page }) => {
   await seek(page, edit.startMs)
   await expect(page.getByTestId('code-path')).toHaveText(counterPath)
   await expect(page.getByTestId('file-change-position')).toHaveText('1/2')
-  await expect(page.getByTestId('session-change-position')).toHaveText('1/3')
+  await expect(page.getByTestId('session-change-position')).toHaveText('1/5')
   await expect(page.locator('.cm-content')).toContainText('interface CounterProps')
   await expect(page.locator('.status.conflict')).toHaveCount(0)
 
@@ -82,7 +88,7 @@ test('shows Edit and MultiEdit changes without conflicts', async ({ page }) => {
 
   await seek(page, multi.startMs)
   await expect(page.getByTestId('file-change-position')).toHaveText('2/2')
-  await expect(page.getByTestId('session-change-position')).toHaveText('2/3')
+  await expect(page.getByTestId('session-change-position')).toHaveText('2/5')
   await expect(page.locator('.cm-content')).toContainText('setCount((value) => value + step)')
   await expect(page.locator('.cm-content')).toContainText('Count is {count} (step {step})')
   await expect(page.locator('.status.conflict')).toHaveCount(0)
@@ -102,8 +108,35 @@ test('shows the file created by Write', async ({ page }) => {
 
   await expect(page.getByTestId('code-path')).toHaveText(testPath)
   await expect(page.getByTestId('file-change-position')).toHaveText('1/1')
-  await expect(page.getByTestId('session-change-position')).toHaveText('3/3')
+  await expect(page.getByTestId('session-change-position')).toHaveText('3/5')
   await expect(page.locator('.cm-content')).toContainText('render(<Counter step={2} />)')
   await expect(fileItem(page, testPath)).toHaveCount(1)
   await expect(page.locator('.status.conflict')).toHaveCount(0)
+})
+
+test('removes a file deleted from Bash', async ({ page }) => {
+  await loadClaudeDemoPaused(page)
+  await seek(page, rm.startMs)
+
+  await expect(page.getByTestId('code-path')).toHaveText(snapshotPath)
+  await expect(fileItem(page, snapshotPath)).toHaveCount(0)
+  await expect(page.getByTestId('file-change-position')).toHaveText('1/1')
+  await expect(page.getByTestId('session-change-position')).toHaveText('4/5')
+  await expect(page.locator('.status.conflict')).toHaveCount(0)
+
+  await page.getByTestId('view-diff').click()
+  await expect(page.getByTestId('diff-view')).toContainText('-export const counterSnapshot')
+})
+
+test('shows a NotebookEdit cell diff', async ({ page }) => {
+  await loadClaudeDemoPaused(page)
+  await seek(page, notebook.startMs)
+
+  const card = page.locator('.tool-card', { hasText: notebookPath })
+  await expect(card).toContainText('notebook')
+  await expect(card).toContainText('cell cell-analysis')
+  await expect(card).toContainText('replace')
+  await expect(card.locator('.tool-cell-diff')).toContainText('-Uses a fixed increment.')
+  await expect(card.locator('.tool-cell-diff')).toContainText('+The step prop doubles increments.')
+  await expect(page.getByTestId('session-change-position')).toHaveText('5/5')
 })

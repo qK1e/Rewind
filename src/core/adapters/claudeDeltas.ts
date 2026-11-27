@@ -1,5 +1,6 @@
-import type { FileDelta, FsDelta, Session, ToolCall } from '../model'
+import { isRecord, type FileDelta, type FsDelta, type Session, type ToolCall } from '../model'
 import { applyEdit, normalizePath } from '../engine/virtualFs'
+import { parseBashMutation } from './claudeBash'
 import { collectClaudeToolResults } from './claude'
 import { resolveSessionPath } from './opencode'
 
@@ -91,6 +92,107 @@ function deltaForTool(
   return null
 }
 
+function resolvePath(path: string, directory?: string): string {
+  return normalizePath(resolveSessionPath(path, directory))
+}
+
+const CELL_SOURCE_LINE = /[^\n]*\n|[^\n]+$/g
+
+export function notebookSourceLines(source: string): string[] {
+  return source.match(CELL_SOURCE_LINE) ?? []
+}
+
+function notebookIndent(text: string): string | number {
+  const match = text.match(/\n([ \t]+)["[]/)
+  return match ? match[1] : 2
+}
+
+function serializeNotebook(value: unknown, original: string): string {
+  const text = JSON.stringify(value, null, notebookIndent(original))
+  return original.endsWith('\n') ? `${text}\n` : text
+}
+
+function notebookFileDelta(
+  tool: Extract<ToolCall, { name: 'notebook_edit' }>,
+  known: Map<string, string>,
+  directory?: string,
+): FileDelta | null {
+  if (tool.editMode !== 'replace' || tool.newSource === undefined) return null
+
+  const path = resolvePath(tool.path, directory)
+  const before = known.get(path)
+  if (before === undefined) return null
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(before)
+  } catch {
+    return null
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.cells)) return null
+
+  const cell = parsed.cells.find(
+    (candidate) => isRecord(candidate) && candidate.id === tool.cellId,
+  )
+  if (!isRecord(cell)) return null
+
+  cell.source = notebookSourceLines(tool.newSource)
+  const after = serializeNotebook(parsed, before)
+  known.set(path, after)
+  if (after === before) return null
+  return { path, kind: 'modify', before, after }
+}
+
+function bashDeltas(
+  tool: Extract<ToolCall, { name: 'bash' }>,
+  result: Record<string, unknown> | undefined,
+  known: Map<string, string>,
+  directory?: string,
+): FileDelta[] {
+  if (!result || result.interrupted === true) return []
+
+  const mutation = parseBashMutation(tool.command)
+  if (!mutation) return []
+
+  if (mutation.kind === 'delete') {
+    const files: FileDelta[] = []
+    for (const target of mutation.paths) {
+      const path = resolvePath(target, directory)
+      const before = known.get(path)
+      if (before === undefined) continue
+      known.delete(path)
+      files.push({ path, kind: 'delete', before, after: null })
+    }
+    return files
+  }
+
+  if (mutation.kind === 'move') {
+    const from = resolvePath(mutation.from, directory)
+    const to = resolvePath(mutation.to, directory)
+    if (!known.has(from) || known.has(to) || from === to) return []
+    const content = known.get(from) ?? ''
+    known.delete(from)
+    known.set(to, content)
+    return [
+      { path: from, kind: 'delete', before: content, after: null },
+      { path: to, kind: 'create', before: null, after: content },
+    ]
+  }
+
+  const path = resolvePath(mutation.path, directory)
+  const before = known.get(path)
+  known.set(path, mutation.content)
+  if (before === mutation.content) return []
+  return [
+    {
+      path,
+      kind: before === undefined ? 'create' : 'modify',
+      before: before ?? null,
+      after: mutation.content,
+    },
+  ]
+}
+
 export function buildClaudeDeltas(session: Session, records: unknown[]): FsDelta[] {
   const results = collectClaudeToolResults(records)
   const known = new Map<string, string>()
@@ -108,6 +210,18 @@ export function buildClaudeDeltas(session: Session, records: unknown[]): FsDelta
 
     const result = results.get(event.callId)
     if (result?.userModified === true) continue
+
+    if (event.tool.name === 'bash') {
+      const files = bashDeltas(event.tool, result, known, session.directory)
+      if (files.length > 0) deltas.push({ eventId: event.id, files })
+      continue
+    }
+
+    if (event.tool.name === 'notebook_edit') {
+      const file = notebookFileDelta(event.tool, known, session.directory)
+      if (file) deltas.push({ eventId: event.id, files: [file] })
+      continue
+    }
 
     const file = deltaForTool(event.tool, result, known, session.directory)
     if (file) deltas.push({ eventId: event.id, files: [file] })

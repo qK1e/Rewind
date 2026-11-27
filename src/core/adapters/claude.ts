@@ -40,6 +40,7 @@ function resolveClaudeTool(tool: ToolCall, directory?: string): ToolCall {
     case 'multi_edit':
     case 'read_file':
     case 'list_files':
+    case 'notebook_edit':
       return { ...tool, path: resolveSessionPath(tool.path, directory) }
     case 'search':
       return tool.path ? { ...tool, path: resolveSessionPath(tool.path, directory) } : tool
@@ -79,6 +80,13 @@ export function collectClaudeToolResults(records: unknown[]): Map<string, Record
     if (callId) results.set(callId, record.toolUseResult)
   }
   return results
+}
+
+function stringField(record: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    if (typeof record[key] === 'string') return record[key]
+  }
+  return undefined
 }
 
 function fullReadContent(result: Record<string, unknown> | undefined): string | undefined {
@@ -190,6 +198,17 @@ export function buildClaudeSession(records: unknown[], fallbackId = 'claude-sess
     if (event.status !== 'completed') continue
     const content = fullReadContent(toolResults.get(event.callId))
     if (content !== undefined) event.tool = { ...event.tool, content }
+  }
+
+  for (const event of events) {
+    if (event.kind !== 'tool' || event.tool.name !== 'notebook_edit') continue
+    if (event.status !== 'completed') continue
+    const result = toolResults.get(event.callId)
+    if (!result) continue
+    const oldSource = event.tool.oldSource ?? stringField(result, 'old_source', 'oldSource')
+    const newSource = event.tool.newSource ?? stringField(result, 'new_source', 'newSource')
+    if (oldSource === event.tool.oldSource && newSource === event.tool.newSource) continue
+    event.tool = { ...event.tool, oldSource, newSource }
   }
 
   const firstUser = events.find((event) => event.kind === 'user_message')

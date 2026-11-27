@@ -44,6 +44,12 @@ const testOutput = `PASS src/Counter.test.tsx
 Tests: 1 passed, 1 total
 `
 
+const snapshotFile = `export const counterSnapshot = 'Count is 1'
+`
+
+export const analysisBefore = '# Counter analysis\n\nUses a fixed increment.'
+export const analysisAfter = '# Counter analysis\n\nThe step prop doubles increments.'
+
 function lineCount(content: string): number {
   return content.replace(/\n$/, '').split('\n').length
 }
@@ -283,7 +289,116 @@ export function Counter({ step = 1 }: CounterProps) {`,
     {
       type: 'assistant',
       uuid: 'cd-a6',
-      timestamp: at(18),
+      timestamp: at(19),
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Checking whether the old snapshot file is still used.' },
+          {
+            type: 'tool_use',
+            id: 'cd-read-snapshot',
+            name: 'Read',
+            input: { file_path: 'src/Counter.snapshot.tsx' },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r6',
+      timestamp: at(20),
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'cd-read-snapshot',
+            content: numbered(snapshotFile),
+          },
+        ],
+      },
+      toolUseResult: {
+        type: 'text',
+        file: {
+          filePath: `${cwd}/src/Counter.snapshot.tsx`,
+          content: snapshotFile,
+          numLines: lineCount(snapshotFile),
+          startLine: 1,
+          totalLines: lineCount(snapshotFile),
+        },
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a7',
+      timestamp: at(22),
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'The snapshot is obsolete; removing it.' },
+          {
+            type: 'tool_use',
+            id: 'cd-rm',
+            name: 'Bash',
+            input: {
+              command: 'rm src/Counter.snapshot.tsx',
+              description: 'Remove obsolete snapshot',
+            },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r7',
+      timestamp: at(23),
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'cd-rm', content: '' }],
+      },
+      toolUseResult: { stdout: '', stderr: '', interrupted: false },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a8',
+      timestamp: at(25),
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Recording the updated analysis in the notebook.' },
+          {
+            type: 'tool_use',
+            id: 'cd-notebook',
+            name: 'NotebookEdit',
+            input: {
+              notebook_path: 'notebooks/analysis.ipynb',
+              cell_id: 'cell-analysis',
+              cell_type: 'markdown',
+              edit_mode: 'replace',
+              new_source: analysisAfter,
+            },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r8',
+      timestamp: at(26),
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'cd-notebook', content: 'Cell updated.' }],
+      },
+      toolUseResult: {
+        old_source: analysisBefore,
+        new_source: analysisAfter,
+        edit_mode: 'replace',
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a9',
+      timestamp: at(28),
       message: {
         role: 'assistant',
         content: [{ type: 'text', text: 'Counter now accepts a step prop and the test passes.' }],

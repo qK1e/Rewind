@@ -101,10 +101,21 @@ export interface TextEdit {
   replaceAll: boolean
 }
 
+export type NotebookEditMode = 'replace' | 'insert' | 'delete'
+
 export type ToolCall =
   | { name: 'write_file'; path: string; content: string }
   | { name: 'edit_file'; path: string; oldString: string; newString: string; replaceAll: boolean }
   | { name: 'multi_edit'; path: string; edits: TextEdit[] }
+  | {
+      name: 'notebook_edit'
+      path: string
+      cellId?: string
+      cellType?: string
+      editMode: NotebookEditMode
+      newSource?: string
+      oldSource?: string
+    }
   | { name: 'bash'; command: string; workdir?: string }
   | { name: 'read_file'; path: string; content?: string }
   | { name: 'list_files'; path: string }
@@ -122,6 +133,10 @@ export function asString(value: unknown, fallback = ''): string {
 
 export function asOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
+}
+
+export function asNotebookEditMode(value: unknown): NotebookEditMode {
+  return value === 'insert' || value === 'delete' ? value : 'replace'
 }
 
 export function asNumber(value: unknown, fallback = 0): number {
@@ -143,6 +158,8 @@ export function eventText(event: SessionEvent): string {
           return `${tool.oldString}\n${tool.newString}`
         case 'multi_edit':
           return tool.edits.map((edit) => `${edit.oldString}\n${edit.newString}`).join('\n')
+        case 'notebook_edit':
+          return [tool.oldSource ?? '', tool.newSource ?? ''].join('\n')
         case 'bash':
           return `${tool.command}\n${event.output ?? ''}`
         case 'search':
