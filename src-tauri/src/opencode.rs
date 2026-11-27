@@ -48,7 +48,7 @@ pub struct RawSession {
 }
 
 fn database_path() -> Result<PathBuf, String> {
-    if let Ok(custom) = std::env::var("REVIEWVIEWER_OPENCODE_DB") {
+    if let Ok(custom) = std::env::var("REWIND_OPENCODE_DB") {
         let path = PathBuf::from(custom);
         if path.exists() {
             return Ok(path);
@@ -61,7 +61,7 @@ fn database_path() -> Result<PathBuf, String> {
 
     let home =
         std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).map_err(|_| {
-            "cannot resolve home directory; set REVIEWVIEWER_OPENCODE_DB".to_string()
+            "cannot resolve home directory; set REWIND_OPENCODE_DB".to_string()
         })?;
 
     let path = PathBuf::from(home)
@@ -217,7 +217,7 @@ mod tests {
 
     fn write_fixture() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "reviewviewer-opencode-test-{}",
+            "rewind-opencode-test-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn reads_opencode_database() {
         let db = write_fixture();
-        std::env::set_var("REVIEWVIEWER_OPENCODE_DB", &db);
+        std::env::set_var("REWIND_OPENCODE_DB", &db);
 
         let sessions = opencode_list_sessions().unwrap();
         assert_eq!(sessions.len(), 1);
@@ -323,7 +323,7 @@ mod tests {
         assert!(summaries[0].get("updatedAt").is_some());
         assert!(summaries[0].get("created_at").is_none());
 
-        std::env::remove_var("REVIEWVIEWER_OPENCODE_DB");
+        std::env::remove_var("REWIND_OPENCODE_DB");
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 }

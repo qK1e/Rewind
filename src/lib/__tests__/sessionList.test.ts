@@ -27,7 +27,7 @@ const opencode = session({
   id: 'opencode-1',
   source: 'opencode',
   title: 'Snapshot replay',
-  directory: 'C:/work/reviewviewer',
+  directory: 'C:/work/rewind',
   updatedAt: 5_000,
 })
 const codexWindows = session({

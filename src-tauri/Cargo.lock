@@ -3037,7 +3037,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "review-viewer"
+name = "rewind"
 version = "0.1.0"
 dependencies = [
  "rusqlite",

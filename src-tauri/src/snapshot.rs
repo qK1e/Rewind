@@ -14,11 +14,11 @@ pub struct SnapshotFileDelta {
 }
 
 fn snapshot_root() -> Result<PathBuf, String> {
-    if let Ok(custom) = std::env::var("REVIEWVIEWER_OPENCODE_SNAPSHOT") {
+    if let Ok(custom) = std::env::var("REWIND_OPENCODE_SNAPSHOT") {
         return Ok(PathBuf::from(custom));
     }
 
-    if let Ok(db) = std::env::var("REVIEWVIEWER_OPENCODE_DB") {
+    if let Ok(db) = std::env::var("REWIND_OPENCODE_DB") {
         let db = PathBuf::from(db);
         if let Some(parent) = db.parent() {
             return Ok(parent.join("snapshot"));
@@ -27,7 +27,7 @@ fn snapshot_root() -> Result<PathBuf, String> {
 
     let home =
         std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).map_err(|_| {
-            "cannot resolve home directory; set REVIEWVIEWER_OPENCODE_SNAPSHOT".to_string()
+            "cannot resolve home directory; set REWIND_OPENCODE_SNAPSHOT".to_string()
         })?;
 
     Ok(PathBuf::from(home)
@@ -300,10 +300,10 @@ mod tests {
         let output = Command::new("git")
             .current_dir(dir)
             .args(args)
-            .env("GIT_AUTHOR_NAME", "ReviewViewer")
-            .env("GIT_AUTHOR_EMAIL", "reviewviewer@example.com")
-            .env("GIT_COMMITTER_NAME", "ReviewViewer")
-            .env("GIT_COMMITTER_EMAIL", "reviewviewer@example.com")
+            .env("GIT_AUTHOR_NAME", "Rewind")
+            .env("GIT_AUTHOR_EMAIL", "rewind@example.com")
+            .env("GIT_COMMITTER_NAME", "Rewind")
+            .env("GIT_COMMITTER_EMAIL", "rewind@example.com")
             .output()
             .unwrap();
         assert!(
@@ -317,7 +317,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "reviewviewer-snapshot-{}-{name}",
+            "rewind-snapshot-{}-{name}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

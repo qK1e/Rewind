@@ -222,8 +222,8 @@ fn roots_from_env(roots_var: Option<&str>, home_var: Option<&str>) -> Option<Vec
 }
 
 fn env_roots() -> Option<Vec<CodexRoot>> {
-    let roots = std::env::var("REVIEWVIEWER_CODEX_ROOTS").ok();
-    let home = std::env::var("REVIEWVIEWER_CODEX_HOME").ok();
+    let roots = std::env::var("REWIND_CODEX_ROOTS").ok();
+    let home = std::env::var("REWIND_CODEX_HOME").ok();
     roots_from_env(roots.as_deref(), home.as_deref())
 }
 
@@ -627,7 +627,7 @@ impl TempIndex {
             .ok_or_else(|| "index file name is missing".to_string())?;
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "reviewviewer-codex-index-{}-{counter}",
+            "rewind-codex-index-{}-{counter}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
@@ -860,7 +860,7 @@ mod tests {
 
     fn fixture_home(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "reviewviewer-codex-test-{}-{tag}",
+            "rewind-codex-test-{}-{tag}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1337,7 +1337,7 @@ mod tests {
 
     #[test]
     fn missing_wsl_distro_has_no_home_dirs() {
-        assert!(wsl_home_dirs("reviewviewer-definitely-missing-distro").is_empty());
+        assert!(wsl_home_dirs("rewind-definitely-missing-distro").is_empty());
     }
 
     #[test]

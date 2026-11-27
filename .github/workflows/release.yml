@@ -54,8 +54,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "ReviewViewer ${{ github.ref_name }}"
-          releaseBody: "Черновой релиз ReviewViewer ${{ github.ref_name }}. Проверьте установщики MSI и NSIS и контрольные суммы перед публикацией."
+          releaseName: "Rewind ${{ github.ref_name }}"
+          releaseBody: "Черновой релиз Rewind ${{ github.ref_name }}. Проверьте установщики MSI и NSIS и контрольные суммы перед публикацией."
           releaseDraft: true
           prerelease: false
           args: --target x86_64-pc-windows-msvc

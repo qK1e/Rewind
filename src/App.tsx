@@ -554,7 +554,7 @@ function App() {
     <div className="app">
       <header className="app-header">
         <div className="brand">
-          ReviewViewer <span className="version">MVP</span>
+          Rewind <span className="version">MVP</span>
         </div>
         <SessionPicker
           sessions={sessions}

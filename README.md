@@ -1,8 +1,12 @@
-# ReviewViewer
+# Rewind
 
 Desktop-приложение для просмотра истории сессий ИИ-агента: код пишется на экране по шагам, с чатом, файлами, терминалом и таймлайном.
 
 Стек: Tauri 2 (Rust) + React 19 + TypeScript + Vite. Всё работает локально, без сети.
+
+## Переименование
+
+Приложение сменило название на Rewind. Идентификатор сборки теперь `com.rewind.desktop`, поэтому установленная старая копия считается отдельным приложением: её нужно удалить вручную, пользовательских данных для переноса нет. Переменные окружения получили префикс `REWIND_`; прежний префикс больше не читается, алиасов нет.
 
 ## Текущий статус
 
@@ -39,7 +43,7 @@ Desktop-приложение для просмотра истории сесси
 - Индекс читается read-only; если база залочена Codex, `sqlite` + `-wal` + `-shm` копируются во временный каталог.
 - Корни Codex: Windows-профиль и домашние каталоги WSL-дистрибутивов из реестра `Lxss` (`\\wsl.localhost\<distro>\home\*`, `/root`, fallback `\\wsl$`).
 - `opencode_snapshot_delta`, `opencode_snapshot_tree` — read-only чтение git-снапшотов opencode через `git --git-dir`: tree-diff, blob-содержимое и список файлов.
-- Переопределение пути к БД: `REVIEWVIEWER_OPENCODE_DB`; пути к снапшотам: `REVIEWVIEWER_OPENCODE_SNAPSHOT` (или каталог `snapshot` рядом с пользовательской БД); корней Codex: `REVIEWVIEWER_CODEX_ROOTS` (список через `;`) и `REVIEWVIEWER_CODEX_HOME`.
+- Переопределение пути к БД: `REWIND_OPENCODE_DB`; пути к снапшотам: `REWIND_OPENCODE_SNAPSHOT` (или каталог `snapshot` рядом с пользовательской БД); корней Codex: `REWIND_CODEX_ROOTS` (список через `;`) и `REWIND_CODEX_HOME`.
 - `load_text_session` + диалог выбора файла для JSONL/JSON.
 
 ### UI
@@ -118,6 +122,12 @@ npm run release:build   # build + tauri build → MSI и NSIS
 ```
 
 Результат — `src-tauri/target/release/bundle/msi/*.msi` и `src-tauri/target/release/bundle/nsis/*-setup.exe`.
+
+Иконки приложения генерируются из `src-tauri/app-icon.svg`:
+
+```bash
+npm run tauri icon src-tauri/app-icon.svg
+```
 
 Релиз запускается пушем тега `vX.Y.Z` (например, `v0.1.0`). Workflow `.github/workflows/release.yml`:
 

@@ -55,6 +55,13 @@ test('shows onboarding and the browser-mode hint', async ({ page }) => {
   await expect(page.getByTestId('session-title')).toHaveCount(0)
 })
 
+test('shows the Rewind product name', async ({ page }) => {
+  await page.goto('/')
+
+  await expect(page).toHaveTitle('Rewind')
+  await expect(page.locator('.brand')).toContainText('Rewind')
+})
+
 test('replays the demo to its final state', async ({ page }) => {
   await page.goto('/')
   await page.getByTestId('load-demo').click()
