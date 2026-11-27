@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { buildReplay, type Replay } from '../core/engine/replay'
+import type { Replay } from '../core/engine/replay'
 import type { Session } from '../core/model'
+import type { PreparedSession } from '../core/pipeline/protocol'
 import {
   activate,
   advance,
@@ -31,14 +32,13 @@ export function usePlayer() {
     setTime(next.retro)
   }, [])
 
-  const loadSession = useCallback((next: Session) => {
-    const nextReplay = buildReplay(next)
+  const loadSession = useCallback((prepared: PreparedSession) => {
     cursorsRef.current = { current: 0, retro: 0 }
-    setSession(next)
-    setReplay(nextReplay)
+    setSession(prepared.session)
+    setReplay(prepared.replay)
     setTime(0)
     setFrontierTime(0)
-    setPlaying(nextReplay.totalMs > 0)
+    setPlaying(prepared.replay.totalMs > 0)
   }, [])
 
   /** Перемотка текущего ползунка (границы появления блоков). */

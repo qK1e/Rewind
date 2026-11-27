@@ -24,19 +24,22 @@ import {
   type Replay,
 } from './core/engine/replay'
 import { typedContent } from './core/engine/typing'
-import type { Session, SessionMeta } from './core/model'
+import type { SessionMeta } from './core/model'
 import { buildUnifiedDiff, changedLineNumbers, unifiedDiffStats } from './lib/diff'
+import { isAbortError, prepare } from './core/pipeline/client'
+import type { PrepareRequest } from './core/pipeline/protocol'
 import {
+  createBigDemoRequest,
+  createClaudeDemoRequest,
+  createCodexSessionRequest,
+  createDemoRequest,
+  createLegacyDemoRequest,
+  createOpencodeSessionRequest,
+  createSessionRequest,
   detectSource,
   isTauriRuntime,
   listCodexSessions,
   listOpencodeSessions,
-  loadCodexSession,
-  loadClaudeDemoSession,
-  loadDemoSession,
-  loadLegacyDemoSession,
-  loadOpencodeSession,
-  loadSessionFromPath,
   pickSessionFile,
   sessionKeyId,
   sessionKeySource,
@@ -80,21 +83,32 @@ function App() {
   )
   const [viewMode, setViewMode] = useState<FileViewMode>('after')
   const demoRequested = useRef(false)
+  const loadController = useRef<AbortController | null>(null)
   const isTauri = isTauriRuntime()
 
   const load = useCallback(
-    async (factory: () => Promise<Session> | Session) => {
+    async (request: () => PrepareRequest | Promise<PrepareRequest>) => {
+      loadController.current?.abort()
+      const controller = new AbortController()
+      loadController.current = controller
       setLoading(true)
       setError(null)
       try {
-        const session = await factory()
-        loadSession(session)
+        const preparedRequest = await request()
+        if (controller.signal.aborted) return
+        const prepared = await prepare(preparedRequest, controller.signal)
+        if (controller.signal.aborted) return
+        loadSession(prepared)
         setSelection(null)
         setViewMode('after')
       } catch (cause) {
+        if (isAbortError(cause) || controller.signal.aborted) return
         setError(cause instanceof Error ? cause.message : String(cause))
       } finally {
-        setLoading(false)
+        if (loadController.current === controller) {
+          loadController.current = null
+          setLoading(false)
+        }
       }
     },
     [loadSession],
@@ -127,10 +141,12 @@ function App() {
     queueMicrotask(() => {
       void load(
         demo === 'claude'
-          ? loadClaudeDemoSession
+          ? createClaudeDemoRequest
           : demo === 'legacy'
-            ? loadLegacyDemoSession
-            : loadDemoSession,
+            ? createLegacyDemoRequest
+            : demo === 'big'
+              ? createBigDemoRequest
+              : createDemoRequest,
       )
     })
   }, [load])
@@ -138,7 +154,7 @@ function App() {
   const openFile = useCallback(async () => {
     const path = await pickSessionFile()
     if (!path) return
-    await load(() => loadSessionFromPath(path, detectSource(path), sessions))
+    await load(() => createSessionRequest(path, detectSource(path), sessions))
   }, [load, sessions])
 
   const openSession = useCallback(
@@ -146,11 +162,11 @@ function App() {
       const source = sessionKeySource(key)
       const id = sessionKeyId(key)
       if (source === 'codex') {
-        void load(() => loadCodexSession(id, sessions))
+        void load(() => createCodexSessionRequest(id, sessions))
         return
       }
       if (source === 'opencode' || source === null) {
-        void load(() => loadOpencodeSession(id))
+        void load(() => createOpencodeSessionRequest(id))
       }
     },
     [load, sessions],
@@ -403,7 +419,7 @@ function App() {
           sessions={sessions}
           isTauri={isTauri}
           loading={loading}
-          onDemo={() => load(loadDemoSession)}
+          onDemo={() => load(createDemoRequest)}
           onOpenFile={openFile}
           onSelectSession={openSession}
         />
@@ -422,7 +438,11 @@ function App() {
             <span className="session-source">сессия не загружена</span>
           )}
         </div>
-        {loading ? <span className="badge typing">загрузка…</span> : null}
+        {loading ? (
+          <span className="badge typing" data-testid="loading-badge">
+            загрузка…
+          </span>
+        ) : null}
       </header>
 
       <TransportBar
@@ -517,14 +537,14 @@ function App() {
                 <button
                   type="button"
                   className="primary-button"
-                  onClick={() => load(loadDemoSession)}
+                  onClick={() => load(createDemoRequest)}
                 >
                   Запустить демо
                 </button>
                 <button
                   type="button"
                   className="ghost-button"
-                  onClick={() => load(loadClaudeDemoSession)}
+                  onClick={() => load(createClaudeDemoRequest)}
                   data-testid="load-claude-demo"
                 >
                   Демо Claude Code
