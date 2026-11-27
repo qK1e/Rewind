@@ -79,6 +79,7 @@ function App() {
     null,
   )
   const [viewMode, setViewMode] = useState<FileViewMode>('after')
+  const [renderEpoch, setRenderEpoch] = useState(0)
   const demoRequested = useRef(false)
   const isTauri = isTauriRuntime()
 
@@ -89,6 +90,7 @@ function App() {
       try {
         const session = await factory()
         loadSession(session)
+        setRenderEpoch((epoch) => epoch + 1)
         setSelection(null)
         setViewMode('after')
       } catch (cause) {
@@ -255,7 +257,9 @@ function App() {
   )
   const selectedPath =
     selection && selection.autoPath === autoPath &&
-    (files.has(selection.path) || patchCandidates.includes(selection.path))
+    (files.has(selection.path) ||
+      patchOnlyPaths.has(selection.path) ||
+      patchCandidates.includes(selection.path))
       ? selection.path
       : null
   const displayPath =
@@ -335,15 +339,19 @@ function App() {
   const nextSessionChange = findChangeIndex(sessionChanges, activeIndex, 1)
 
   const { pause, seekActive, seekStep, toggle } = player
+  const [stepJumpToken, setStepJumpToken] = useState(0)
+  const bumpStepJump = useCallback(() => setStepJumpToken((token) => token + 1), [])
+
   const jumpToChange = useCallback(
     (index: number | null, resetSelection: boolean) => {
       if (!replay || index === null) return
       const step = replay.steps[index]
       pause()
       seekActive(step.startMs)
+      bumpStepJump()
       if (resetSelection) setSelection(null)
     },
-    [replay, pause, seekActive],
+    [replay, pause, seekActive, bumpStepJump],
   )
 
   const jumpToStep = useCallback(
@@ -351,8 +359,9 @@ function App() {
       if (!replay || index === null) return
       pause()
       seekStep(replay.steps[index].startMs)
+      bumpStepJump()
     },
-    [replay, pause, seekStep],
+    [replay, pause, seekStep, bumpStepJump],
   )
 
   const selectStep = useCallback(
@@ -387,11 +396,12 @@ function App() {
       event.preventDefault()
       pause()
       seekStep(replay.steps[index].startMs)
+      bumpStepJump()
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [replay, pause, seekStep, toggle])
+  }, [replay, pause, seekStep, toggle, bumpStepJump])
 
   return (
     <div className="app">
@@ -448,12 +458,14 @@ function App() {
 
       <main className="workspace">
         <ChatPanel
+          key={renderEpoch}
           steps={replay?.steps ?? []}
           activeIndex={activeIndex}
           visibleIndex={frontierIndex}
           time={player.time}
           playing={player.playing}
           onStepSelect={selectStep}
+          stepJumpToken={stepJumpToken}
         />
 
         <div className="center-column">
