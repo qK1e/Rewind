@@ -18,12 +18,19 @@ function estimateRowHeight(event: SessionEvent | undefined): number {
   return FALLBACK_ROW_HEIGHT
 }
 
+export interface DialogueRow {
+  /** Индекс шага в исходном `Replay`. */
+  index: number
+  step: ReplayStep
+}
+
 interface ChatPanelProps {
-  steps: ReplayStep[]
+  rows: DialogueRow[]
   activeIndex: number
-  visibleIndex: number
+  visibleCount: number
   time: number
   playing: boolean
+  emptyHint?: string
   onStepSelect: (index: number) => void
   stepJumpToken: number
 }
@@ -35,11 +42,12 @@ interface PendingMeasurement {
 }
 
 export function ChatPanel({
-  steps,
+  rows,
   activeIndex,
-  visibleIndex,
+  visibleCount,
   time,
   playing,
+  emptyHint = 'Нажмите Play, чтобы начать.',
   onStepSelect,
   stepJumpToken,
 }: ChatPanelProps) {
@@ -57,18 +65,20 @@ export function ChatPanel({
   const [viewportHeight, setViewportHeight] = useState(0)
   const [scrollTop, setScrollTop] = useState(0)
 
-  const stepsRef = useRef(steps)
+  const rowsRef = useRef(rows)
   const activeIndexRef = useRef(activeIndex)
   const onStepSelectRef = useRef(onStepSelect)
 
+  const count = Math.max(0, Math.min(visibleCount, rows.length))
+  const hasVisibleRows = count > 0
+
   useLayoutEffect(() => {
-    stepsRef.current = steps
+    rowsRef.current = rows
     activeIndexRef.current = activeIndex
     onStepSelectRef.current = onStepSelect
-  }, [steps, activeIndex, onStepSelect])
-
-  const visibleCount = visibleIndex + 1
-  const hasVisibleRows = visibleIndex >= 0
+    stickRef.current = true
+    outputStickRef.current = true
+  }, [rows, activeIndex, onStepSelect])
 
   const handleScroll = useCallback(() => {
     const scroll = scrollRef.current
@@ -106,7 +116,7 @@ export function ChatPanel({
         for (const [rowIndex, measurement] of pending) {
           const known = heightsRef.current.get(measurement.id)
           const before =
-            known ?? estimateRowHeight(stepsRef.current[rowIndex]?.event)
+            known ?? estimateRowHeight(rowsRef.current[rowIndex]?.step.event)
           heightsRef.current.set(measurement.id, measurement.height)
           measured.push([rowIndex, measurement.height])
           if (!scroll || stickRef.current) continue
@@ -160,16 +170,16 @@ export function ChatPanel({
 
   const range = useMemo(() => {
     if (!hasVisibleRows) return null
-    if (visibleCount < WINDOW_THRESHOLD) return null
+    if (count < WINDOW_THRESHOLD) return null
     return windowRange({
-      count: visibleCount,
+      count,
       scrollTop,
       viewport: viewportHeight,
-      estimate: (index) => estimateRowHeight(steps[index]?.event),
+      estimate: (index) => estimateRowHeight(rows[index]?.step.event),
       overscan: WINDOW_OVERSCAN,
       measured: measuredHeights,
     })
-  }, [hasVisibleRows, visibleCount, scrollTop, viewportHeight, measuredHeights, steps])
+  }, [hasVisibleRows, count, scrollTop, viewportHeight, measuredHeights, rows])
 
   useLayoutEffect(() => {
     outputStickRef.current = true
@@ -180,16 +190,16 @@ export function ChatPanel({
     if (scroll && stickRef.current) scrollToBottom(scroll)
     const output = outputRef.current
     if (output && outputStickRef.current) scrollToBottom(output)
-  }, [steps, activeIndex, time, measuredHeights, viewportHeight])
+  }, [rows, activeIndex, time, measuredHeights, viewportHeight])
 
-  const rowOffset = useCallback((index: number) => {
+  const rowOffset = useCallback((position: number) => {
     const scroll = scrollRef.current
     const padding = scroll
       ? Number.parseFloat(getComputedStyle(scroll).paddingTop) || 0
       : 0
     let offset = padding
-    for (let row = 0; row < index; row += 1) {
-      const step = stepsRef.current[row]
+    for (let row = 0; row < position; row += 1) {
+      const step = rowsRef.current[row]?.step
       const id = step?.event.id
       const height = id ? heightsRef.current.get(id) : undefined
       offset += height ?? estimateRowHeight(step?.event)
@@ -202,19 +212,21 @@ export function ChatPanel({
     if (stepJumpToken === 0) return
     const scroll = scrollRef.current
     if (!scroll) return
-    const index = activeIndexRef.current
-    if (index < 0) return
-    const row = scroll.querySelector<HTMLElement>(`[data-step-index="${index}"]`)
+    const realIndex = activeIndexRef.current
+    if (realIndex < 0) return
+    const row = scroll.querySelector<HTMLElement>(`[data-step-index="${realIndex}"]`)
     if (row) {
       row.scrollIntoView({ block: 'nearest' })
       setScrollTop(scroll.scrollTop)
       return
     }
-    const step = stepsRef.current[index]
+    const position = rowsRef.current.findIndex((candidate) => candidate.index === realIndex)
+    if (position < 0) return
+    const step = rowsRef.current[position]?.step
     const height = step
       ? (heightsRef.current.get(step.event.id) ?? estimateRowHeight(step.event))
       : 0
-    const top = rowOffset(index)
+    const top = rowOffset(position)
     const current = scroll.scrollTop
     const viewport = scroll.clientHeight
     let target: number | null = null
@@ -225,19 +237,20 @@ export function ChatPanel({
     setScrollTop(target)
   }, [stepJumpToken, rowOffset])
 
-  if (visibleIndex < 0) {
+  if (count <= 0) {
     return (
       <div className="chat-panel">
         <div className="panel-title">Диалог</div>
-        <p className="empty-hint">Нажмите Play, чтобы начать.</p>
+        <p className="empty-hint">{emptyHint}</p>
       </div>
     )
   }
 
-  const renderRow = (index: number) => {
-    const step = steps[index]
-    if (!step) return null
-    const isActive = index === activeIndex
+  const renderRow = (position: number) => {
+    const row = rows[position]
+    if (!row) return null
+    const step = row.step
+    const isActive = row.index === activeIndex
     const rawFraction = isActive ? revealFraction(step, time) : 1
     const fraction =
       isActive && !playing && (rawFraction === 0 || isConsoleStep(step))
@@ -246,7 +259,8 @@ export function ChatPanel({
     return (
       <ChatRow
         key={step.event.id}
-        index={index}
+        index={row.index}
+        measureIndex={position}
         event={step.event}
         conflict={step.conflict}
         isActive={isActive}
@@ -262,8 +276,8 @@ export function ChatPanel({
   const topSpacer =
     range && range.start > 0 ? range.offsetTop + range.start * CHAT_GAP : 0
   const bottomSpacer =
-    range && range.end < visibleCount
-      ? range.offsetBottom + (visibleCount - range.end) * CHAT_GAP
+    range && range.end < count
+      ? range.offsetBottom + (count - range.end) * CHAT_GAP
       : 0
 
   return (
@@ -291,7 +305,7 @@ export function ChatPanel({
             ) : null}
           </>
         ) : (
-          Array.from({ length: visibleCount }, (_, index) => renderRow(index))
+          Array.from({ length: count }, (_, position) => renderRow(position))
         )}
       </div>
     </div>

@@ -7,6 +7,8 @@ import { describeTool } from '../lib/toolInfo'
 
 export interface ChatRowProps {
   index: number
+  /** Позиция строки в видимом списке для измерений виртуализации. */
+  measureIndex?: number
   event: SessionEvent
   conflict: boolean
   isActive: boolean
@@ -19,6 +21,7 @@ export interface ChatRowProps {
 
 export const ChatRow = memo(function ChatRow({
   index,
+  measureIndex,
   event,
   conflict,
   isActive,
@@ -35,14 +38,19 @@ export const ChatRow = memo(function ChatRow({
     const element = rowRef.current
     if (!element) return
     const report = () => {
-      onMeasure(event.id, index, element.getBoundingClientRect().height, element)
+      onMeasure(
+        event.id,
+        measureIndex ?? index,
+        element.getBoundingClientRect().height,
+        element,
+      )
     }
     report()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(report)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [event.id, index, onMeasure])
+  }, [event.id, index, measureIndex, onMeasure])
 
   const toolInfo = useMemo(
     () => (event.kind === 'tool' ? describeTool(event.tool, event.patchChanges) : null),
