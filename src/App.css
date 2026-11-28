@@ -241,6 +241,7 @@
 
 .session-row-title {
   display: block;
+  min-width: 0;
   overflow: hidden;
   color: #e6edf3;
   font-size: 13px;

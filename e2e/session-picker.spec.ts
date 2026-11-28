@@ -8,6 +8,7 @@ interface MockCodexSession {
   createdAt: number
   updatedAt: number
   origin: { platform: 'windows' | 'wsl'; distro?: string }
+  agent?: { threadId: string; parentThreadId?: string; path?: string }
 }
 
 function codexSessions(count: number): MockCodexSession[] {
@@ -103,8 +104,63 @@ test('opens the session window with search, groups and virtualized rows', async 
   await expect(dialog.locator('.session-row').first()).toBeVisible()
 })
 
-test('filters by environment and opens the selected session', async ({ page }) => {
-  await installTauriMock(page, codexSessions(500))
+test('shows available sessions and hidden subagents consistently', async ({ page }) => {
+  const rows = codexSessions(12).map((row, index) =>
+    index < 4
+      ? {
+          ...row,
+          agent: {
+            threadId: row.id,
+            parentThreadId: 'root-thread',
+            path: `/root/agent-${index + 1}`,
+          },
+        }
+      : row,
+  )
+  await installTauriMock(page, rows)
+  await page.goto('/')
+
+  await expect(page.getByTestId('open-sessions')).toHaveText('Сессии (8)')
+  await page.getByTestId('open-sessions').click()
+
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  await expect(
+    dialog.getByText('8 локальных сессий · 4 субагента скрыто'),
+  ).toBeVisible()
+  await expect(dialog.locator('.session-row')).toHaveCount(8)
+
+  await dialog.locator('.session-chip', { hasText: 'Скрыты' }).click()
+  await expect(dialog.getByText('12 локальных сессий')).toBeVisible()
+  await expect(dialog.locator('.session-row')).toHaveCount(12)
+})
+
+test('truncates long titles with an ellipsis and keeps the full text', async ({ page }) => {
+  const longTitle =
+    'Improve the Codex session listing so that extremely long unbroken titles are truncated with an ellipsis instead of being silently clipped'
+  const rows = codexSessions(1).map((row) => ({ ...row, title: longTitle }))
+  await installTauriMock(page, rows)
+  await page.goto('/')
+  await page.getByTestId('open-sessions').click()
+
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  const title = dialog.locator('.session-row-title').first()
+  await expect(title).toHaveAttribute('title', longTitle)
+
+  const truncation = await title.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return {
+      textOverflow: style.textOverflow,
+      overflow: style.overflow,
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }
+  })
+  expect(truncation.textOverflow).toBe('ellipsis')
+  expect(truncation.overflow).toBe('hidden')
+  expect(truncation.scrollWidth).toBeGreaterThan(truncation.clientWidth)
+})
+
+test('filters by environment and opens the selected session', async ({ page }) => {  await installTauriMock(page, codexSessions(500))
   await page.goto('/')
   await page.getByTestId('open-sessions').click()
 

@@ -3,14 +3,17 @@ import type { SessionMeta } from '../../core/model'
 import {
   availableEnvironments,
   availableSources,
+  defaultSessionCount,
   environmentCounts,
   environmentKey,
   environmentLabel,
   filterSessions,
   groupSessions,
   matchesQuery,
+  normalizeSessionPath,
   sessionSourceLabel,
   sourceCounts,
+  subagentSessionCount,
 } from '../sessionList'
 
 function session(
@@ -88,6 +91,26 @@ describe('sessionList', () => {
     expect(matchesQuery(opencode, '   ')).toBe(true)
   })
 
+  it('normalizes verbatim paths for matching', () => {
+    const verbatim = session({
+      id: '\\\\?\\C:\\Users\\illia\\project\\rollout.jsonl',
+      source: 'codex',
+      title: 'Verbatim session',
+      directory: '\\\\?\\C:\\Users\\illia\\project',
+      origin: { platform: 'windows' },
+    })
+
+    expect(normalizeSessionPath('\\\\?\\C:\\Users\\illia\\project')).toBe(
+      'C:/Users/illia/project',
+    )
+    expect(normalizeSessionPath('\\\\?\\UNC\\server\\share\\project')).toBe(
+      '\\\\server\\share\\project',
+    )
+    expect(normalizeSessionPath('/home/user/project')).toBe('/home/user/project')
+    expect(matchesQuery(verbatim, 'c:/users/illia')).toBe(true)
+    expect(matchesQuery(verbatim, '\\\\?\\C:\\Users')).toBe(true)
+  })
+
   it('filters by source, environment and query', () => {
     expect(
       filterSessions(all, { query: '', source: 'codex', environment: 'all' }),
@@ -142,6 +165,30 @@ describe('sessionList', () => {
         includeSubagents: true,
       }),
     ).toMatchObject({ codex: 2 })
+  })
+
+  it('counts default sessions and hidden subagents', () => {
+    const child = session({
+      id: 'child-rollout',
+      source: 'codex',
+      title: 'writer task',
+      origin: { platform: 'windows' },
+      agent: { threadId: 'child-thread', parentThreadId: 'root-thread' },
+    })
+    const grandchild = session({
+      id: 'grandchild-rollout',
+      source: 'codex',
+      title: 'nested task',
+      origin: { platform: 'windows' },
+      agent: { threadId: 'grandchild-thread', parentThreadId: 'child-thread' },
+    })
+
+    expect(defaultSessionCount(all)).toBe(all.length)
+    expect(subagentSessionCount(all)).toBe(0)
+
+    const withAgents = [...all, child, grandchild]
+    expect(defaultSessionCount(withAgents)).toBe(all.length)
+    expect(subagentSessionCount(withAgents)).toBe(2)
   })
 
   it('labels origins and environments', () => {
