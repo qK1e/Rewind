@@ -246,4 +246,57 @@ describe('patchChanges', () => {
     expect(changes.map((change) => change.path)).toEqual(['C:\\work\\a.ts', 'C:\\work\\b.ts'])
     expect(changes[1].diff).toContain('+c')
   })
+
+  it('keeps content of an add without unified diff', () => {
+    const changes = patchChanges({
+      changes: {
+        'C:\\work\\a.ts': { type: 'add', content: 'export const a = 1\n' },
+        'C:\\work\\b.ts': { type: 'add' },
+      },
+    })
+    expect(changes).toEqual([
+      { path: 'C:\\work\\a.ts', diff: '', content: 'export const a = 1\n' },
+    ])
+  })
+})
+
+describe('FileChange content', () => {
+  it('passes content into the event patch changes', () => {
+    const session = buildCodexSession([
+      {
+        timestamp: '2026-07-08T09:17:00.000Z',
+        type: 'session_meta',
+        payload: { id: 'codex-file', cwd: 'C:\\work\\demo' },
+      },
+      {
+        timestamp: '2026-07-08T09:17:01.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'item_completed',
+          item: {
+            id: 'call_file',
+            type: 'FileChange',
+            status: 'completed',
+            changes: {
+              'src/a.ts': { type: 'add', content: 'export const a = 1\n' },
+            },
+          },
+        },
+      },
+    ])
+
+    const event = session.events[0]
+    expect(event.kind).toBe('tool')
+    if (event.kind === 'tool') {
+      expect(event.patchChanges).toEqual([
+        {
+          path: 'src/a.ts',
+          diff: '',
+          kind: 'create',
+          movePath: undefined,
+          content: 'export const a = 1\n',
+        },
+      ])
+    }
+  })
 })

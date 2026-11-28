@@ -24,6 +24,7 @@ const SERVICE_PREFIXES = [
 export interface CodexPatchChange {
   path: string
   diff: string
+  content?: string
 }
 
 function parseTimestamp(value: unknown, fallback: number): number {
@@ -123,8 +124,9 @@ export function patchChanges(payload: Record<string, unknown>): CodexPatchChange
   for (const [path, change] of Object.entries(changes)) {
     if (!isRecord(change)) continue
     const diff = asString(change.unified_diff)
-    if (!diff) continue
-    result.push({ path, diff })
+    const content = typeof change.content === 'string' ? change.content : undefined
+    if (!diff && content === undefined) continue
+    result.push({ path, diff, content })
   }
   return result
 }
@@ -294,11 +296,13 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
         for (const [path, change] of Object.entries(changes)) {
           if (!isRecord(change)) continue
           const diff = asString(change.unified_diff)
+          const content = typeof change.content === 'string' ? change.content : undefined
           patchChanges.push({
             path: normalizePath(path),
             diff,
             kind: patchKind(asString(change.type)),
             movePath: asOptionalString(change.move_path),
+            content,
           })
         }
         if (patchChanges.length === 0) return
@@ -512,7 +516,7 @@ export function collectPatchResults(records: unknown[]): Map<string, CodexPatchR
     results.set(callId, {
       success: isPatchSuccess(payload.success),
       diff: changes.map((change) => change.diff).join('\n'),
-      changes: changes.map((change) => ({ path: normalizePath(change.path), diff: change.diff })),
+      changes: changes.map((change) => ({ ...change, path: normalizePath(change.path) })),
       output: asOptionalString(payload.stdout),
     })
   }
