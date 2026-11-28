@@ -252,7 +252,13 @@ function applyPatchChanges(
     }
 
     if (kind === 'create') {
-      const after = addedContentFromDiff(change.diff)
+      const after =
+        change.content !== undefined
+          ? change.content
+          : change.diff
+            ? addedContentFromDiff(change.diff)
+            : null
+      if (after === null) continue
       files.set(path, after)
       changed.push({
         path,

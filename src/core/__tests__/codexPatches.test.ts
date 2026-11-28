@@ -39,6 +39,22 @@ function sessionOf(records: unknown[]) {
   return buildCodexSession(records)
 }
 
+function fileChangeRecords(
+  timestamp: string,
+  id: string,
+  changes: Record<string, unknown>,
+  status = 'completed',
+) {
+  return {
+    timestamp,
+    type: 'event_msg',
+    payload: {
+      type: 'item_completed',
+      item: { id, type: 'FileChange', status, changes },
+    },
+  }
+}
+
 describe('parseApplyPatch', () => {
   it('reads add, update, delete and move operations', () => {
     const operations = parseApplyPatch(
@@ -203,6 +219,49 @@ describe('buildCodexDeltas', () => {
         ['C:\\work\\demo\\src\\a.ts'],
         false,
       ),
+    ]
+
+    expect(buildCodexDeltas(sessionOf(records), records)).toEqual([])
+  })
+
+  it('reconstructs a FileChange add from content and chains a later update', () => {
+    const records = [
+      meta,
+      fileChangeRecords('2026-07-08T09:00:01.000Z', 'call_add', {
+        'src/a.ts': { type: 'add', content: 'one\ntwo\n' },
+      }),
+      fileChangeRecords('2026-07-08T09:00:02.000Z', 'call_update', {
+        'src/a.ts': {
+          type: 'update',
+          unified_diff: '@@ -1,2 +1,2 @@\n one\n-two\n+TWO',
+        },
+      }),
+    ]
+
+    const session = sessionOf(records)
+    const deltas = buildCodexDeltas(session, records)
+
+    expect(deltas).toHaveLength(2)
+    expect(deltas[0].files[0]).toMatchObject({
+      path: 'C:/work/demo/src/a.ts',
+      kind: 'create',
+      before: null,
+      after: 'one\ntwo\n',
+    })
+    expect(deltas[1].files[0]).toMatchObject({
+      path: 'C:/work/demo/src/a.ts',
+      kind: 'modify',
+      before: 'one\ntwo\n',
+      after: 'one\nTWO\n',
+    })
+  })
+
+  it('does not reconstruct a FileChange add without content or diff', () => {
+    const records = [
+      meta,
+      fileChangeRecords('2026-07-08T09:00:01.000Z', 'call_add', {
+        'src/a.ts': { type: 'add' },
+      }),
     ]
 
     expect(buildCodexDeltas(sessionOf(records), records)).toEqual([])

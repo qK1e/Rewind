@@ -73,6 +73,7 @@ export interface ToolPatch {
   diff: string
   kind?: FileDeltaKind
   movePath?: string
+  content?: string
 }
 
 export interface ToolEvent extends EventBase {
