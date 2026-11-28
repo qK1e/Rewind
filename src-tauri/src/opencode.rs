@@ -42,12 +42,21 @@ struct PartRow {
 }
 
 #[derive(Serialize)]
+struct LocationSwitch {
+    time: i64,
+    from: String,
+    to: String,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawSession {
     schema: String,
     session: SessionDetail,
     messages: Vec<MessageRow>,
     parts: Vec<PartRow>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    locations: Vec<LocationSwitch>,
 }
 
 const LEGACY_LIST_SQL: &str = "select id, title, directory, time_created, time_updated \
@@ -232,7 +241,61 @@ fn load_legacy_session(
         session,
         messages,
         parts,
+        locations: Vec::new(),
     })
+}
+
+fn nested_directory(value: &Value, keys: &[&str]) -> Option<String> {
+    let mut current = value;
+    for key in keys {
+        current = current.get(*key)?;
+    }
+    let directory = current.as_str()?.trim();
+    if directory.is_empty() {
+        None
+    } else {
+        Some(directory.to_string())
+    }
+}
+
+fn location_switch(time_created: i64, data: &Value) -> Option<LocationSwitch> {
+    let from = nested_directory(data, &["previous", "location", "directory"])?;
+    let to = nested_directory(data, &["location", "directory"])?;
+    let time = data
+        .get("time")
+        .and_then(Value::as_i64)
+        .unwrap_or(time_created);
+    Some(LocationSwitch { time, from, to })
+}
+
+fn load_locations(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<LocationSwitch>, String> {
+    let mut statement = connection
+        .prepare(
+            "select time_created, data from session_message \
+             where session_id = ?1 and type = 'location-switched' \
+             order by time_created asc, seq asc",
+        )
+        .map_err(db_error)?;
+
+    let rows = statement
+        .query_map([session_id], |row| {
+            let time_created: i64 = row.get(0)?;
+            let data: String = row.get(1)?;
+            Ok((time_created, parse_json(data)))
+        })
+        .map_err(db_error)?;
+
+    let mut locations = Vec::new();
+    for row in rows {
+        let (time_created, data) = row.map_err(db_error)?;
+        if let Some(switch) = location_switch(time_created, &data) {
+            locations.push(switch);
+        }
+    }
+    Ok(locations)
 }
 
 fn load_v2_session(
@@ -313,6 +376,7 @@ fn load_v2_session(
         session,
         messages,
         parts,
+        locations: load_locations(connection, session_id)?,
     }))
 }
 
@@ -489,7 +553,9 @@ mod tests {
                     ('s-legacy', 'project-legacy', 'Legacy only', 'C:/work', 1, 10);
                 insert into session_message values
                     ('m-user', 's-new', 'user', 0, 2, 2, '{\"text\":\"hello\",\"time\":{\"created\":2}}'),
+                    ('m-loc', 's-new', 'location-switched', 2, 200, 200, '{\"previous\":{\"location\":{\"directory\":\"C:/work\"}},\"location\":{\"directory\":\"C:/work/wt/fix-app\"}}'),
                     ('m-asst', 's-new', 'assistant', 1, 3, 5, '{\"content\":[],\"snapshot\":{\"start\":\"tree-a\",\"end\":\"tree-b\",\"files\":[\"src/a.ts\"]}}'),
+                    ('m-loc-back', 's-new', 'location-switched', 3, 300, 300, '{\"time\":320,\"previous\":{\"location\":{\"directory\":\"C:/work/wt/fix-app\"}},\"location\":{\"directory\":\"C:/work\"}}'),
                     ('m-old-user', 's-old', 'user', 0, 2, 2, '{\"text\":\"old hello\",\"time\":{\"created\":2}}'),
                     ('m-old-asst', 's-old', 'assistant', 1, 3, 4, '{\"content\":[{\"type\":\"text\",\"text\":\"inline answer\"}],\"snapshot\":{\"start\":\"tree-old-a\",\"end\":\"tree-old-b\",\"files\":[\"src/old.ts\"]}}'),
                     ('m-legacy', 's-legacy', 'user', 0, 7, 7, '{\"role\":\"user\"}');
@@ -536,6 +602,7 @@ mod tests {
         assert!(payload["session"].get("time_created").is_some());
         assert!(payload["messages"][0].get("time_created").is_some());
         assert!(payload["messages"][0].get("type").is_none());
+        assert!(payload.get("locations").is_none());
         assert!(payload["parts"][0].get("message_id").is_some());
         assert!(payload["parts"][0].get("time_created").is_some());
         assert!(payload["parts"][0].get("messageId").is_none());
@@ -587,10 +654,25 @@ mod tests {
         assert_eq!(raw.parts[1].id, "call-1");
         assert_eq!(raw.parts[1].data["name"], "write");
 
+        assert_eq!(raw.locations.len(), 2);
+        assert_eq!(raw.locations[0].time, 200);
+        assert_eq!(raw.locations[0].from, "C:/work");
+        assert_eq!(raw.locations[0].to, "C:/work/wt/fix-app");
+        assert_eq!(raw.locations[1].time, 320);
+        assert_eq!(raw.locations[1].from, "C:/work/wt/fix-app");
+        assert_eq!(raw.locations[1].to, "C:/work");
+        assert!(raw
+            .messages
+            .iter()
+            .all(|message| message.message_type.as_deref() != Some("location-switched")));
+
         let payload = serde_json::to_value(&raw).unwrap();
         assert_eq!(payload["schema"], "v2");
         assert_eq!(payload["messages"][1]["type"], "assistant");
         assert_eq!(payload["parts"][0]["id"], "m-asst:0");
+        assert_eq!(payload["locations"][0]["from"], "C:/work");
+        assert_eq!(payload["locations"][1]["to"], "C:/work");
+        assert_eq!(payload["locations"][1]["time"], 320);
 
         let old = opencode_load_session("s-old".to_string()).unwrap();
         assert_eq!(old.schema, "v2");

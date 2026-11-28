@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildOpencodeSnapshotPlan,
+  directoryAt,
+  locationTimeline,
   parseOpencodeSession,
   resolveSessionPath,
   type OpencodeRawSession,
 } from '../adapters/opencode'
-import { opencodeV2InlineRaw, opencodeV2Raw } from './fixtures/opencodeV2'
+import { buildReplay } from '../engine/replay'
+import { isRecord } from '../model'
+import {
+  opencodeV2InlineRaw,
+  opencodeV2Raw,
+  opencodeV2WorktreeRaw,
+} from './fixtures/opencodeV2'
 
 function raw(): OpencodeRawSession {
   return {
@@ -303,6 +311,7 @@ describe('buildOpencodeSnapshotPlan', () => {
       afterTree: 'tree-b',
       files: ['C:/work/project/src/a.ts'],
     })
+    expect(plan?.steps[0].worktree).toBeUndefined()
   })
 
   it('anchors a step without tools to its last visible event', () => {
@@ -451,6 +460,7 @@ describe('buildOpencodeSnapshotPlan for v2', () => {
         beforeTree: 'tree-a',
         afterTree: 'tree-b',
         files: ['C:/work/project/src/app.ts', 'C:/work/project/src/new.ts'],
+        worktree: 'C:/work/project',
       },
     ])
   })
@@ -464,6 +474,7 @@ describe('buildOpencodeSnapshotPlan for v2', () => {
         beforeTree: 'tree-old-a',
         afterTree: 'tree-old-b',
         files: ['C:/work/project/src/old.ts'],
+        worktree: 'C:/work/project',
       },
     ])
   })
@@ -496,5 +507,189 @@ describe('resolveSessionPath', () => {
   it('keeps absolute paths and paths without a directory', () => {
     expect(resolveSessionPath('D:/other/a.ts', 'C:/work/project')).toBe('D:/other/a.ts')
     expect(resolveSessionPath('src/a.ts')).toBe('src/a.ts')
+  })
+})
+
+describe('switching the working directory', () => {
+  it('picks the directory that was active at the step timestamp', () => {
+    const raw = opencodeV2WorktreeRaw()
+
+    expect(directoryAt(raw, 1000)).toBe('C:/work/project')
+    expect(directoryAt(raw, 1150)).toBe('C:/work/project-wt/fix-app')
+    expect(directoryAt(raw, 1700)).toBe('C:/work/project-wt/fix-app')
+    expect(directoryAt(raw, 2100)).toBe('C:/work/project')
+    expect(locationTimeline(raw).map((entry) => entry.to)).toEqual([
+      'C:/work/project-wt/fix-app',
+      'C:/work/project',
+    ])
+  })
+
+  it('falls back to the session directory when nothing was switched', () => {
+    expect(directoryAt(opencodeV2Raw(), 5000)).toBe('C:/work/project')
+
+    const withoutDirectory = opencodeV2Raw()
+    withoutDirectory.session.directory = undefined
+    expect(directoryAt(withoutDirectory, 5000)).toBeUndefined()
+  })
+
+  it('resolves tool paths against the directory of the step', () => {
+    const session = parseOpencodeSession(opencodeV2WorktreeRaw())
+    const paths = session.events.flatMap((event) =>
+      event.kind === 'tool' && event.tool.name === 'edit_file' ? [event.tool.path] : [],
+    )
+
+    expect(paths).toEqual([
+      'C:/work/project-wt/fix-app/src/app.ts',
+      'C:/work/project/src/main.ts',
+    ])
+  })
+
+  it('gives each v2 snapshot step the worktree of its message', () => {
+    const plan = buildOpencodeSnapshotPlan(opencodeV2WorktreeRaw())
+
+    expect(plan?.steps).toEqual([
+      {
+        eventId: 'wt-asst:1',
+        beforeTree: 'tree-wt-a',
+        afterTree: 'tree-wt-b',
+        files: ['C:/work/project-wt/fix-app/src/app.ts'],
+        worktree: 'C:/work/project-wt/fix-app',
+      },
+      {
+        eventId: 'wt-asst-back:1',
+        beforeTree: 'tree-main-a',
+        afterTree: 'tree-main-b',
+        files: ['C:/work/project/src/main.ts'],
+        worktree: 'C:/work/project',
+      },
+    ])
+  })
+})
+
+function rawWithFileMetadata(files: unknown[]): OpencodeRawSession {
+  return {
+    schema: 'v2',
+    session: {
+      id: 'session-files',
+      project_id: 'project-1',
+      title: 'Files',
+      directory: 'C:/work/project',
+    },
+    messages: [{ id: 'm1', type: 'assistant', time_created: 1, data: { content: [] } }],
+    parts: [
+      {
+        id: 'call-edit',
+        message_id: 'm1',
+        time_created: 2,
+        data: {
+          type: 'tool',
+          id: 'call-edit',
+          name: 'edit',
+          state: {
+            status: 'completed',
+            input: { path: 'src/a.ts', oldString: 'one', newString: 'two' },
+            content: [{ type: 'text', text: 'Edit applied successfully.' }],
+            metadata: { truncated: false, files },
+          },
+          time: { created: 2, completed: 3 },
+        },
+      },
+    ],
+  }
+}
+
+describe('v2 metadata.files patches', () => {
+  it('maps multiple files into patchChanges and joins them into patch', () => {
+    const raw = rawWithFileMetadata([
+      {
+        file: 'src/a.ts',
+        patch: '@@ -1 +1 @@\n-one\n+two\n',
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+      },
+      {
+        file: 'src/b.ts',
+        patch: '@@ -0,0 +1 @@\n+new\n',
+        status: 'added',
+        additions: 1,
+        deletions: 0,
+      },
+    ])
+
+    const event = parseOpencodeSession(raw).events[0]
+    expect(event.kind).toBe('tool')
+    if (event.kind !== 'tool') return
+
+    expect(event.patchChanges).toEqual([
+      {
+        path: 'C:/work/project/src/a.ts',
+        diff: '@@ -1 +1 @@\n-one\n+two\n',
+        kind: 'modify',
+      },
+      {
+        path: 'C:/work/project/src/b.ts',
+        diff: '@@ -0,0 +1 @@\n+new\n',
+        kind: 'create',
+      },
+    ])
+    expect(event.patch).toBe('@@ -1 +1 @@\n-one\n+two\n\n@@ -0,0 +1 @@\n+new\n')
+  })
+
+  it('skips entries without a patch or without a file', () => {
+    const raw = rawWithFileMetadata([
+      { file: 'src/a.ts', patch: '   ', status: 'modified' },
+      { file: '', patch: '@@ -1 +1 @@\n-a\n+b\n', status: 'modified' },
+      { patch: '@@ -1 +1 @@\n-a\n+b\n', status: 'modified' },
+      'unexpected',
+    ])
+
+    const event = parseOpencodeSession(raw).events[0]
+    expect(event.kind).toBe('tool')
+    if (event.kind !== 'tool') return
+
+    expect(event.patchChanges).toBeUndefined()
+    expect(event.patch).toBeUndefined()
+  })
+
+  it('keeps filediff.patch as the primary diff when both sources exist', () => {
+    const raw = rawWithFileMetadata([
+      { file: 'src/a.ts', patch: '@@ -1 +1 @@\n-one\n+two\n', status: 'modified' },
+    ])
+    const part = raw.parts[0]
+    if (!isRecord(part.data)) throw new Error('expected part data')
+    const state = isRecord(part.data.state) ? part.data.state : {}
+    state.metadata = {
+      ...(isRecord(state.metadata) ? state.metadata : {}),
+      filediff: { file: 'src/a.ts', patch: '@@ -1,3 +1,3 @@\n-one\n+two\n' },
+    }
+
+    const event = parseOpencodeSession(raw).events[0]
+    expect(event.kind).toBe('tool')
+    if (event.kind !== 'tool') return
+
+    expect(event.patch).toBe('@@ -1,3 +1,3 @@\n-one\n+two\n')
+    expect(event.patchChanges?.[0].diff).toBe('@@ -1 +1 @@\n-one\n+two\n')
+  })
+
+  it('keeps the conflict but exposes the patch when the delta is missing', () => {
+    const session = parseOpencodeSession(
+      rawWithFileMetadata([
+        {
+          file: 'src/a.ts',
+          patch: '@@ -1 +1 @@\n-one\n+two\n',
+          status: 'modified',
+        },
+      ]),
+    )
+    const step = buildReplay(session).steps[0]
+
+    expect(step.conflict).toBe(true)
+    expect(step.fsDelta).toBeNull()
+    expect(step.event.kind).toBe('tool')
+    if (step.event.kind !== 'tool') return
+
+    expect(step.event.patch).toContain('+two')
+    expect(step.event.patchChanges?.[0].path).toBe('C:/work/project/src/a.ts')
   })
 })

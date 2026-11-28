@@ -367,8 +367,11 @@ function App() {
   const activeChange = Boolean(
     activeDelta || (activeStep?.fs && activeStep.fs.path === displayPath) || patch,
   )
+  // Конфликтный шаг без реконструкции показывает патч вместо пустой панели.
   const patchOnly = Boolean(
-    patch && !activeDelta && !(activeStep?.fs && activeStep.fs.path === displayPath),
+    patch &&
+      !activeDelta &&
+      (conflict || !(activeStep?.fs && activeStep.fs.path === displayPath)),
   )
   const beforeContent = activeChange
     ? activeDelta
