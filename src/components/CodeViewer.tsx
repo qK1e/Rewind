@@ -1,4 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react'
+import { isContentKnown } from '../lib/codePanel'
 import type { DiffStats } from '../lib/diff'
 import { DiffView } from './DiffView'
 import type { FileViewMode } from './FileHistoryControls'
@@ -45,6 +46,8 @@ export function CodeViewer({
   const showTyping = typing && activeMode === 'after'
   const showChangedLines = activeMode === 'after' ? changedLines : NO_CHANGED_LINES
   const diffEmpty = showDiff && diffText === ''
+  const contentKnown = isContentKnown(path, files, before)
+  const showUnavailable = path !== null && !showDiff && !contentKnown
 
   return (
     <section className="code-viewer">
@@ -59,40 +62,48 @@ export function CodeViewer({
         {diff && diff.added > 0 ? <span className="badge add">+{diff.added}</span> : null}
         {diff && diff.removed > 0 ? <span className="badge del">−{diff.removed}</span> : null}
         {history}
-        {path && !showDiff ? <span className="code-meta">{lineCount} строк</span> : null}
+        {path && !showDiff && contentKnown ? (
+          <span className="code-meta">{lineCount} строк</span>
+        ) : null}
       </div>
 
       {path ? (
-        <div className="code-scroll">
-          {showDiff ? (
-            diffText ? (
-              <DiffView patch={diffText} />
-            ) : (
-              <div className="code-empty">
-                <p>
-                  {diffEmpty
-                    ? 'В этом шаге нет текстовых изменений.'
-                    : 'Diff недоступен для этого шага.'}
-                </p>
-              </div>
-            )
-          ) : (
-            <Suspense
-              fallback={
+        showUnavailable ? (
+          <div className="code-empty" data-testid="content-unavailable">
+            <p>Содержимое недоступно для этого файла.</p>
+          </div>
+        ) : (
+          <div className="code-scroll">
+            {showDiff ? (
+              diffText ? (
+                <DiffView patch={diffText} />
+              ) : (
                 <div className="code-empty">
-                  <p>Загрузка редактора…</p>
+                  <p>
+                    {diffEmpty
+                      ? 'В этом шаге нет текстовых изменений.'
+                      : 'Diff недоступен для этого шага.'}
+                  </p>
                 </div>
-              }
-            >
-              <CodeEditor
-                content={content}
-                path={path}
-                typing={showTyping}
-                changedLines={showChangedLines}
-              />
-            </Suspense>
-          )}
-        </div>
+              )
+            ) : (
+              <Suspense
+                fallback={
+                  <div className="code-empty">
+                    <p>Загрузка редактора…</p>
+                  </div>
+                }
+              >
+                <CodeEditor
+                  content={content}
+                  path={path}
+                  typing={showTyping}
+                  changedLines={showChangedLines}
+                />
+              </Suspense>
+            )}
+          </div>
+        )
       ) : (
         <div className="code-empty">
           <p>Выберите файл слева или запустите воспроизведение.</p>

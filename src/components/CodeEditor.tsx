@@ -173,6 +173,7 @@ export function CodeEditor({ content, path, typing, changedLines }: CodeEditorPr
     const view = viewRef.current
     if (!view) return
     view.dispatch({ effects: languageCompartment.reconfigure(languageFor(path)) })
+    view.scrollDOM.scrollTop = 0
   }, [path])
 
   useEffect(() => {
