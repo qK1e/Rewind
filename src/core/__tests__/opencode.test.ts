@@ -5,6 +5,7 @@ import {
   resolveSessionPath,
   type OpencodeRawSession,
 } from '../adapters/opencode'
+import { opencodeV2InlineRaw, opencodeV2Raw } from './fixtures/opencodeV2'
 
 function raw(): OpencodeRawSession {
   return {
@@ -317,6 +318,171 @@ describe('buildOpencodeSnapshotPlan', () => {
     const raw = rawWithSnapshots()
     raw.session.project_id = undefined
     expect(buildOpencodeSnapshotPlan(raw)).toBeNull()
+  })
+})
+
+describe('parseOpencodeSession for v2', () => {
+  it('builds events from data.text and session_part tool parts', () => {
+    const session = parseOpencodeSession(opencodeV2Raw())
+
+    expect(session.events.map((event) => event.kind)).toEqual([
+      'user_message',
+      'reasoning',
+      'tool',
+      'tool',
+      'assistant_message',
+    ])
+
+    const user = session.events[0]
+    expect(user.kind).toBe('user_message')
+    if (user.kind === 'user_message') {
+      expect(user.text).toBe('Проверь файл и поправь')
+      expect(user.ts).toBe(1000)
+    }
+
+    const read = session.events[2]
+    expect(read.kind).toBe('tool')
+    if (read.kind === 'tool') {
+      expect(read.tool).toMatchObject({
+        name: 'read_file',
+        path: 'C:/work/project/src/app.ts',
+      })
+      expect(read.output).toBeUndefined()
+      expect(read.durationMs).toBe(20)
+    }
+
+    const edit = session.events[3]
+    expect(edit.kind).toBe('tool')
+    if (edit.kind === 'tool') {
+      expect(edit.tool).toMatchObject({
+        name: 'edit_file',
+        path: 'C:/work/project/src/app.ts',
+        oldString: 'one',
+        newString: 'two',
+      })
+      expect(edit.output).toBe('Edit applied successfully.')
+      expect(edit.durationMs).toBe(100)
+    }
+  })
+
+  it('unfolds data.content when session_part is empty', () => {
+    const session = parseOpencodeSession(opencodeV2InlineRaw())
+
+    expect(session.events.map((event) => event.kind)).toEqual([
+      'user_message',
+      'reasoning',
+      'tool',
+    ])
+
+    const shell = session.events[2]
+    expect(shell.kind).toBe('tool')
+    if (shell.kind === 'tool') {
+      expect(shell.tool).toMatchObject({ name: 'bash', command: 'npm test' })
+      expect(shell.output).toBe('passed')
+      expect(shell.durationMs).toBe(100)
+    }
+  })
+
+  it('maps error status and unknown tools', () => {
+    const raw = opencodeV2Raw()
+    raw.parts.push(
+      {
+        id: 'call-grep',
+        message_id: 'msg-asst',
+        time_created: 1800,
+        data: {
+          type: 'tool',
+          id: 'call-grep',
+          name: 'grep',
+          state: {
+            status: 'error',
+            input: { pattern: 'missing', path: 'src' },
+            content: [{ type: 'text', text: 'no matches' }],
+          },
+          time: { created: 1800, completed: 1850 },
+        },
+      },
+      {
+        id: 'call-mystery',
+        message_id: 'msg-asst',
+        time_created: 1860,
+        data: {
+          type: 'tool',
+          id: 'call-mystery',
+          name: 'mystery',
+          state: { status: 'completed', input: { value: 1 } },
+          time: { created: 1860, completed: 1870 },
+        },
+      },
+    )
+
+    const session = parseOpencodeSession(raw)
+    const tools = session.events.filter((event) => event.kind === 'tool')
+
+    const search = tools.find(
+      (event) => event.kind === 'tool' && event.tool.name === 'search',
+    )
+    expect(search?.kind).toBe('tool')
+    if (search?.kind === 'tool') {
+      expect(search.status).toBe('error')
+      expect(search.isError).toBe(true)
+    }
+
+    const other = tools.find(
+      (event) => event.kind === 'tool' && event.tool.name === 'other',
+    )
+    expect(other?.kind).toBe('tool')
+    if (other?.kind === 'tool') {
+      expect(other.tool).toMatchObject({ name: 'other', rawTool: 'mystery' })
+    }
+  })
+})
+
+describe('buildOpencodeSnapshotPlan for v2', () => {
+  it('builds steps from message snapshots and anchors the last visible event', () => {
+    const plan = buildOpencodeSnapshotPlan(opencodeV2Raw())
+
+    expect(plan).not.toBeNull()
+    expect(plan?.projectId).toBe('project-v2')
+    expect(plan?.worktree).toBe('C:/work/project')
+    expect(plan?.steps).toEqual([
+      {
+        eventId: 'msg-asst:3',
+        beforeTree: 'tree-a',
+        afterTree: 'tree-b',
+        files: ['C:/work/project/src/app.ts', 'C:/work/project/src/new.ts'],
+      },
+    ])
+  })
+
+  it('uses inline content to find the anchor of an old v2 session', () => {
+    const plan = buildOpencodeSnapshotPlan(opencodeV2InlineRaw())
+
+    expect(plan?.steps).toEqual([
+      {
+        eventId: 'call-old-shell',
+        beforeTree: 'tree-old-a',
+        afterTree: 'tree-old-b',
+        files: ['C:/work/project/src/old.ts'],
+      },
+    ])
+  })
+
+  it('skips snapshots without visible events or without tree changes', () => {
+    const withoutParts = opencodeV2Raw()
+    withoutParts.parts = []
+    expect(buildOpencodeSnapshotPlan(withoutParts)?.steps).toHaveLength(0)
+
+    const withoutChanges = opencodeV2Raw()
+    withoutChanges.messages = withoutChanges.messages.slice(0, 2)
+    withoutChanges.messages[1] = {
+      ...withoutChanges.messages[1],
+      data: {
+        content: [],
+        snapshot: { start: 'tree-b', end: 'tree-b', files: [] },
+      },
+    }
+    expect(buildOpencodeSnapshotPlan(withoutChanges)?.steps).toHaveLength(0)
   })
 })
 
