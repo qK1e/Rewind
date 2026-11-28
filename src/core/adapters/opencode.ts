@@ -4,9 +4,11 @@ import {
   asString,
   isRecord,
   SESSION_FORMAT_VERSION,
+  type FileDeltaKind,
   type Session,
   type SessionEvent,
   type ToolCall,
+  type ToolPatch,
   type ToolStatus,
 } from '../model'
 import { normalizePath } from '../engine/virtualFs'
@@ -33,12 +35,21 @@ export interface OpencodeRawSessionDetail {
   time_updated?: number
 }
 
+/** Переключение рабочей директории сессии v2 (`location-switched`). */
+export interface OpencodeLocationSwitch {
+  time: number
+  from: string
+  to: string
+}
+
 export interface OpencodeRawSession {
   /** Схема БД, из которой прочитана сессия. */
   schema?: 'v1' | 'v2'
   session: OpencodeRawSessionDetail
   messages: OpencodeRawMessage[]
   parts: OpencodeRawPart[]
+  /** Хронология переключений рабочей директории; приходит только для v2. */
+  locations?: OpencodeLocationSwitch[]
 }
 
 export interface OpencodeSnapshotStep {
@@ -46,6 +57,8 @@ export interface OpencodeSnapshotStep {
   beforeTree: string
   afterTree: string
   files: string[]
+  /** Рабочая директория шага, если она отличается от `plan.worktree`. */
+  worktree?: string
 }
 
 export interface OpencodeSnapshotPlan {
@@ -68,6 +81,35 @@ export function resolveSessionPath(path: string, directory?: string): string {
   const normalized = normalizePath(path)
   if (!normalized || !directory || isAbsolutePath(normalized)) return normalized
   return normalizePath(`${directory}/${normalized}`)
+}
+
+/** Переключения рабочей директории в хронологическом порядке. */
+export function locationTimeline(raw: OpencodeRawSession): OpencodeLocationSwitch[] {
+  const entries = raw.locations ?? []
+  return entries
+    .filter((entry) => typeof entry.to === 'string' && entry.to.length > 0)
+    .map((entry) => ({ ...entry, time: asNumber(entry.time) }))
+    .sort((a, b) => a.time - b.time)
+}
+
+/**
+ * Рабочая директория сессии на момент `timestamp`: последнее переключение
+ * с `time <= timestamp`, иначе `from` первого переключения или директория сессии.
+ */
+export function directoryAt(
+  raw: OpencodeRawSession,
+  timestamp: number,
+): string | undefined {
+  const fallback = raw.session.directory
+  const switches = locationTimeline(raw)
+  if (switches.length === 0) return fallback
+
+  let directory = switches[0].from || fallback
+  for (const entry of switches) {
+    if (entry.time > timestamp) break
+    directory = entry.to || directory
+  }
+  return directory || fallback
 }
 
 function resolveToolPath(tool: ToolCall, directory?: string): ToolCall {
@@ -111,6 +153,37 @@ function toolOutput(
   )
 }
 
+function patchKind(value: unknown): FileDeltaKind | undefined {
+  if (value === 'added' || value === 'created' || value === 'add') return 'create'
+  if (value === 'deleted' || value === 'delete' || value === 'removed') {
+    return 'delete'
+  }
+  if (value === 'modified' || value === 'modify' || value === 'update') return 'modify'
+  return undefined
+}
+
+/** Патчи v2 из `state.metadata.files[]`; записи без непустого diff'а пропускаются. */
+function metadataPatchChanges(
+  metadata: Record<string, unknown>,
+  directory?: string,
+): ToolPatch[] {
+  if (!Array.isArray(metadata.files)) return []
+
+  const changes: ToolPatch[] = []
+  for (const entry of metadata.files) {
+    if (!isRecord(entry)) continue
+    const file = asOptionalString(entry.file)
+    const diff = asOptionalString(entry.patch)
+    if (!file || !diff?.trim()) continue
+    changes.push({
+      path: resolveSessionPath(file, directory),
+      diff,
+      kind: patchKind(entry.status),
+    })
+  }
+  return changes
+}
+
 function readToolEvent(part: OpencodeRawPart, directory?: string): SessionEvent | null {
   const data = part.data
   if (!isRecord(data)) return null
@@ -144,6 +217,13 @@ function readToolEvent(part: OpencodeRawPart, directory?: string): SessionEvent 
     if (isFullFile) tool = { ...tool, content: text }
   }
 
+  const patchChanges = metadataPatchChanges(metadata, directory)
+  const patch =
+    asOptionalString(filediff.patch) ??
+    (patchChanges.length > 0
+      ? patchChanges.map((change) => change.diff).join('\n')
+      : undefined)
+
   return {
     kind: 'tool',
     id: part.id,
@@ -152,7 +232,8 @@ function readToolEvent(part: OpencodeRawPart, directory?: string): SessionEvent 
     tool,
     status,
     output: tool.name === 'read_file' ? undefined : toolOutput(state, metadata),
-    patch: asOptionalString(filediff.patch),
+    patch,
+    patchChanges: patchChanges.length > 0 ? patchChanges : undefined,
     isError: status === 'error',
     durationMs: Math.max(0, end - start),
   }
@@ -265,7 +346,7 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
       }
 
       if (type === 'tool') {
-        const event = readToolEvent(part, raw.session.directory)
+        const event = readToolEvent(part, directoryAt(raw, part.time_created))
         if (event) events.push(event)
       }
     }
@@ -395,10 +476,7 @@ function lastVisibleEventId(parts: OpencodeRawPart[]): string | null {
   return visible.length > 0 ? visible[visible.length - 1].id : null
 }
 
-function buildV2SnapshotSteps(
-  raw: OpencodeRawSession,
-  worktree: string,
-): OpencodeSnapshotStep[] {
+function buildV2SnapshotSteps(raw: OpencodeRawSession): OpencodeSnapshotStep[] {
   const partsByMessage = new Map<string, OpencodeRawPart[]>()
   for (const part of raw.parts) {
     const list = partsByMessage.get(part.message_id)
@@ -424,6 +502,7 @@ function buildV2SnapshotSteps(
     const eventId = lastVisibleEventId(partsForMessage(raw, message, partsByMessage))
     if (!eventId) continue
 
+    const worktree = directoryAt(raw, message.time_created)
     steps.push({
       eventId,
       beforeTree,
@@ -431,6 +510,7 @@ function buildV2SnapshotSteps(
       files: asStringArray(snapshot.files).map((file) =>
         resolveSessionPath(file, worktree),
       ),
+      worktree,
     })
   }
 
@@ -443,7 +523,7 @@ export function buildOpencodeSnapshotPlan(raw: OpencodeRawSession): OpencodeSnap
   if (!projectId || !worktree) return null
 
   const steps = isV2(raw)
-    ? buildV2SnapshotSteps(raw, worktree)
+    ? buildV2SnapshotSteps(raw)
     : buildV1SnapshotSteps(raw)
 
   return { projectId, worktree, steps }

@@ -18,7 +18,7 @@ import {
   sessionOptionKey,
 } from '../sessionLoader'
 import { claudeReadResult, claudeToolResult, claudeToolUse, claudeUser } from './fixtures/claude'
-import { opencodeV2Raw } from './fixtures/opencodeV2'
+import { opencodeV2Raw, opencodeV2WorktreeRaw } from './fixtures/opencodeV2'
 
 function raw(): OpencodeRawSession {
   return {
@@ -132,6 +132,41 @@ describe('loadOpencodeSession', () => {
 
     expect(session.fsDeltas).toBeUndefined()
     expect(session.events).toHaveLength(1)
+  })
+
+  it('requests deltas with the worktree of each step', async () => {
+    const worktrees: string[] = []
+    invoke.mockImplementation((command: string, args?: { worktree?: string }) => {
+      if (command === 'opencode_load_session') {
+        return Promise.resolve(opencodeV2WorktreeRaw())
+      }
+      if (command === 'opencode_snapshot_delta') {
+        worktrees.push(args?.worktree ?? '')
+        return Promise.reject(new Error('snapshot repository not found'))
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`))
+    })
+
+    const session = await loadOpencodeSession('ses_v2_worktree')
+
+    expect(worktrees).toEqual(['C:/work/project-wt/fix-app', 'C:/work/project'])
+    expect(session.fsDeltas).toBeUndefined()
+
+    const edit = session.events.find(
+      (event) =>
+        event.kind === 'tool' && event.tool.name === 'edit_file' && Boolean(event.patch),
+    )
+    expect(edit?.kind).toBe('tool')
+    if (edit?.kind === 'tool') {
+      expect(edit.tool).toMatchObject({
+        path: 'C:/work/project-wt/fix-app/src/app.ts',
+      })
+      expect(edit.patch).toContain('+two')
+      expect(edit.patchChanges?.[0]).toMatchObject({
+        path: 'C:/work/project-wt/fix-app/src/app.ts',
+        kind: 'modify',
+      })
+    }
   })
 
   it('does not request snapshots when the session has no project id', async () => {

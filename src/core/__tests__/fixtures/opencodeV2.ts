@@ -119,6 +119,134 @@ export function opencodeV2Raw(): OpencodeRawSession {
 }
 
 /**
+ * v2-сессия с переключением рабочей директории: шаг в worktree, затем возврат
+ * в основной репозиторий. Патч `edit` лежит в `state.metadata.files[]`.
+ */
+export function opencodeV2WorktreeRaw(): OpencodeRawSession {
+  return {
+    schema: 'v2',
+    session: {
+      id: 'ses_v2_worktree',
+      project_id: 'project-v2',
+      title: 'Worktree session',
+      directory: 'C:/work/project',
+      time_created: 1000,
+      time_updated: 2400,
+    },
+    locations: [
+      { time: 1150, from: 'C:/work/project', to: 'C:/work/project-wt/fix-app' },
+      { time: 2100, from: 'C:/work/project-wt/fix-app', to: 'C:/work/project' },
+    ],
+    messages: [
+      {
+        id: 'wt-user',
+        type: 'user',
+        time_created: 1000,
+        data: {
+          text: 'Поправь файл в worktree',
+          time: { created: 1000 },
+        },
+      },
+      {
+        id: 'wt-asst',
+        type: 'assistant',
+        time_created: 1200,
+        data: {
+          content: [],
+          snapshot: {
+            start: 'tree-wt-a',
+            end: 'tree-wt-b',
+            files: ['src/app.ts'],
+          },
+          time: { created: 1200, completed: 1800 },
+        },
+      },
+      {
+        id: 'wt-asst-back',
+        type: 'assistant',
+        time_created: 2200,
+        data: {
+          content: [],
+          snapshot: {
+            start: 'tree-main-a',
+            end: 'tree-main-b',
+            files: ['src/main.ts'],
+          },
+          time: { created: 2200, completed: 2400 },
+        },
+      },
+    ],
+    parts: [
+      {
+        id: 'wt-call-edit',
+        message_id: 'wt-asst',
+        time_created: 1500,
+        data: {
+          type: 'tool',
+          id: 'wt-call-edit',
+          name: 'edit',
+          state: {
+            status: 'completed',
+            input: { path: 'src/app.ts', oldString: 'one', newString: 'two' },
+            content: [{ type: 'text', text: 'Edit applied successfully.' }],
+            metadata: {
+              truncated: false,
+              files: [
+                {
+                  file: 'src/app.ts',
+                  patch: '@@ -1,2 +1,2 @@\n-one\n+two\n',
+                  status: 'modified',
+                  additions: 1,
+                  deletions: 1,
+                },
+              ],
+            },
+          },
+          time: { created: 1500, ran: 1510, completed: 1600 },
+        },
+      },
+      {
+        id: 'wt-asst:1',
+        message_id: 'wt-asst',
+        time_created: 1700,
+        data: {
+          type: 'text',
+          text: 'Готово в worktree.',
+          time: { created: 1700, completed: 1800 },
+        },
+      },
+      {
+        id: 'wt-call-edit-main',
+        message_id: 'wt-asst-back',
+        time_created: 2250,
+        data: {
+          type: 'tool',
+          id: 'wt-call-edit-main',
+          name: 'edit',
+          state: {
+            status: 'completed',
+            input: { path: 'src/main.ts', oldString: 'a', newString: 'b' },
+            content: [{ type: 'text', text: 'Edit applied successfully.' }],
+            metadata: { truncated: false },
+          },
+          time: { created: 2250, ran: 2260, completed: 2300 },
+        },
+      },
+      {
+        id: 'wt-asst-back:1',
+        message_id: 'wt-asst-back',
+        time_created: 2350,
+        data: {
+          type: 'text',
+          text: 'Вернулись в основной репозиторий.',
+          time: { created: 2350, completed: 2400 },
+        },
+      },
+    ],
+  }
+}
+
+/**
  * Старая v2-сессия (opencode 1.19): `session_part` пуст, а ответ ассистента
  * целиком лежит в `session_message.data.content`.
  */

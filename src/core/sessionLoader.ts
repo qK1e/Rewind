@@ -116,7 +116,7 @@ async function loadOpencodeDeltas(raw: OpencodeRawSession): Promise<FsDelta[]> {
     try {
       const files = await invoke<FileDelta[]>('opencode_snapshot_delta', {
         projectId: plan.projectId,
-        worktree: plan.worktree,
+        worktree: step.worktree ?? plan.worktree,
         beforeTree: step.beforeTree,
         afterTree: step.afterTree,
       })

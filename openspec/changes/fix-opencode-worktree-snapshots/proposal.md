@@ -33,5 +33,6 @@
 - `src-tauri/src/opencode.rs` — выборка `location-switched` и новое поле `RawSession`.
 - `src/core/adapters/opencode.ts` — таймлайн директорий, резолв путей, рабочая директория шага, `patchChanges`.
 - `src/core/sessionLoader.ts` — вызов `opencode_snapshot_delta` с директорией шага.
+- `src/App.tsx` — конфликтный шаг с патчем открывается в режиме diff, а не пустым редактором.
 - Тесты: Rust на `locations`, unit-тесты адаптера и загрузчика, e2e на worktree-сессию с патч-фолбэком.
 - Документация: `README.md` (worktree-сессии, патч-фолбэк, ограничения).
