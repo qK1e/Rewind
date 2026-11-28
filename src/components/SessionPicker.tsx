@@ -23,6 +23,7 @@ interface SessionPickerProps {
   sessions: SessionMeta[]
   isTauri: boolean
   loading: boolean
+  sessionsLoading: boolean
   onDemo: () => void
   onOpenFile: () => void
   onSelectSession: (key: string) => void
@@ -92,6 +93,7 @@ export function SessionPicker({
   sessions,
   isTauri,
   loading,
+  sessionsLoading,
   onDemo,
   onOpenFile,
   onSelectSession,
@@ -252,15 +254,17 @@ export function SessionPicker({
   const defaultCount = useMemo(() => defaultSessionCount(sessions), [sessions])
   const listedTotal = includeSubagents ? sessions.length : defaultCount
   const subtitle =
-    sessions.length === 0
-      ? 'Локальных сессий нет'
-      : visibleSessions.length === listedTotal
-        ? `${listedTotal} локальных сессий${
-            subagentCount > 0 && !includeSubagents
-              ? ` · ${hiddenSubagentsLabel(subagentCount)}`
-              : ''
-          }`
-        : `${visibleSessions.length} из ${listedTotal} сессий`
+    sessionsLoading && sessions.length === 0
+      ? 'Загружаем сессии…'
+      : sessions.length === 0
+        ? 'Локальных сессий нет'
+        : visibleSessions.length === listedTotal
+          ? `${listedTotal} локальных сессий${
+              subagentCount > 0 && !includeSubagents
+                ? ` · ${hiddenSubagentsLabel(subagentCount)}`
+                : ''
+            }`
+          : `${visibleSessions.length} из ${listedTotal} сессий`
 
   useEffect(() => {
     if (!open) return
@@ -342,7 +346,15 @@ export function SessionPicker({
 
   let emptyState = null
   if (visibleSessions.length === 0) {
-    if (sessions.length === 0) {
+    if (sessionsLoading && sessions.length === 0) {
+      emptyState = (
+        <div className="session-empty" data-testid="sessions-loading">
+          <span className="session-spinner" aria-hidden="true" />
+          <strong>Загружаем сессии…</strong>
+          <p>Читаем локальные сессии opencode и Codex. Это может занять несколько секунд.</p>
+        </div>
+      )
+    } else if (sessions.length === 0) {
       emptyState = (
         <div className="session-empty">
           <strong>Локальных сессий нет</strong>
@@ -408,9 +420,11 @@ export function SessionPicker({
             onClick={openPicker}
             disabled={loading}
             data-testid="open-sessions"
+            aria-busy={sessionsLoading}
           >
-            Сессии
-            {defaultCount > 0 ? ` (${defaultCount})` : ''}
+            {sessionsLoading && sessions.length === 0
+              ? 'Сессии…'
+              : `Сессии${defaultCount > 0 ? ` (${defaultCount})` : ''}`}
           </button>
           <button
             type="button"
@@ -599,9 +613,11 @@ export function SessionPicker({
                 ↑/↓ — выбор, Enter — открыть, Esc — закрыть
               </span>
               <span>
-                {visibleSessions.length < listedTotal
-                  ? `${visibleSessions.length} из ${listedTotal}`
-                  : `${listedTotal} сессий`}
+                {sessionsLoading && sessions.length === 0
+                  ? 'Загружаем сессии…'
+                  : visibleSessions.length < listedTotal
+                    ? `${visibleSessions.length} из ${listedTotal}`
+                    : `${listedTotal} сессий`}
               </span>
             </div>
           </div>
