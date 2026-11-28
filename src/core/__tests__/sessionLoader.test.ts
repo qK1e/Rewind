@@ -430,6 +430,23 @@ describe('codex session list mapping', () => {
     expect(sessionOptionKey(items[1])).toBe(`codex:${items[1].id}`)
   })
 
+  it('normalizes verbatim directories for display and search', () => {
+    const items = codexSessionListItems([
+      {
+        id: 'thread-1',
+        path: '\\\\?\\C:\\Users\\user\\.codex\\sessions\\rollout-1.jsonl',
+        title: 'Verbatim session',
+        directory: '\\\\?\\C:\\work\\demo',
+        createdAt: 1,
+        updatedAt: 2,
+        origin: { platform: 'windows' },
+      },
+    ])
+
+    expect(items[0].directory).toBe('C:/work/demo')
+    expect(items[0].id).toBe('\\\\?\\C:\\Users\\user\\.codex\\sessions\\rollout-1.jsonl')
+  })
+
   it('detects WSL origins from both UNC prefixes', () => {
     expect(
       codexOriginFromPath('\\\\wsl.localhost\\Ubuntu\\home\\user\\.codex\\rollout.jsonl'),

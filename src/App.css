@@ -241,6 +241,7 @@
 
 .session-row-title {
   display: block;
+  min-width: 0;
   overflow: hidden;
   color: #e6edf3;
   font-size: 13px;
@@ -304,6 +305,27 @@
 .session-empty p {
   margin: 0;
   font-size: 12px;
+}
+
+.session-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: session-spin 0.8s linear infinite;
+}
+
+@keyframes session-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-spinner {
+    animation-duration: 2s;
+  }
 }
 
 .session-empty-actions {

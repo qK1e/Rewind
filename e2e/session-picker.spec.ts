@@ -8,6 +8,7 @@ interface MockCodexSession {
   createdAt: number
   updatedAt: number
   origin: { platform: 'windows' | 'wsl'; distro?: string }
+  agent?: { threadId: string; parentThreadId?: string; path?: string }
 }
 
 function codexSessions(count: number): MockCodexSession[] {
@@ -32,43 +33,54 @@ function codexSessions(count: number): MockCodexSession[] {
   })
 }
 
-async function installTauriMock(page: Page, sessions: MockCodexSession[]) {
-  await page.addInitScript((rows: MockCodexSession[]) => {
-    const windows = {
-      invoke: async (command: string, args?: { path?: string }) => {
-        if (command === 'opencode_list_sessions') return []
-        if (command === 'codex_list_sessions') return rows
-        if (command === 'load_text_session') {
-          const row = rows.find((candidate) => candidate.path === args?.path)
-          const title = row?.title ?? 'Mock session'
-          const cwd = row?.directory ?? 'C:\\mock'
-          return [
-            {
-              timestamp: '2026-01-01T00:00:00.000Z',
-              type: 'session_meta',
-              payload: { id: row?.id ?? 'mock', cwd },
-            },
-            {
-              timestamp: '2026-01-01T00:00:01.000Z',
-              type: 'response_item',
-              payload: {
-                type: 'message',
-                role: 'user',
-                content: [{ type: 'input_text', text: title }],
+async function installTauriMock(
+  page: Page,
+  sessions: MockCodexSession[],
+  delayMs = 0,
+) {
+  await page.addInitScript(
+    (args: { rows: MockCodexSession[]; delayMs: number }) => {
+      const { rows, delayMs } = args
+      const windows = {
+        invoke: async (command: string, args?: { path?: string }) => {
+          if (delayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, delayMs))
+          }
+          if (command === 'opencode_list_sessions') return []
+          if (command === 'codex_list_sessions') return rows
+          if (command === 'load_text_session') {
+            const row = rows.find((candidate) => candidate.path === args?.path)
+            const title = row?.title ?? 'Mock session'
+            const cwd = row?.directory ?? 'C:\\mock'
+            return [
+              {
+                timestamp: '2026-01-01T00:00:00.000Z',
+                type: 'session_meta',
+                payload: { id: row?.id ?? 'mock', cwd },
               },
-            },
-          ]
-            .map((record) => JSON.stringify(record))
-            .join('\n')
-        }
-        throw new Error(`unexpected command ${command}`)
-      },
-      transformCallback: () => 1,
-      unregisterCallback: () => {},
-    }
-    ;(window as unknown as { __TAURI_INTERNALS__: typeof windows }).__TAURI_INTERNALS__ =
-      windows
-  }, sessions)
+              {
+                timestamp: '2026-01-01T00:00:01.000Z',
+                type: 'response_item',
+                payload: {
+                  type: 'message',
+                  role: 'user',
+                  content: [{ type: 'input_text', text: title }],
+                },
+              },
+            ]
+              .map((record) => JSON.stringify(record))
+              .join('\n')
+          }
+          throw new Error(`unexpected command ${command}`)
+        },
+        transformCallback: () => 1,
+        unregisterCallback: () => {},
+      }
+      ;(window as unknown as { __TAURI_INTERNALS__: typeof windows }).__TAURI_INTERNALS__ =
+        windows
+    },
+    { rows: sessions, delayMs },
+  )
 }
 
 test('opens the session window with search, groups and virtualized rows', async ({
@@ -103,8 +115,84 @@ test('opens the session window with search, groups and virtualized rows', async 
   await expect(dialog.locator('.session-row').first()).toBeVisible()
 })
 
-test('filters by environment and opens the selected session', async ({ page }) => {
-  await installTauriMock(page, codexSessions(500))
+test('shows a loading state while sessions are fetched', async ({ page }) => {
+  await installTauriMock(page, codexSessions(3), 3_000)
+  await page.goto('/')
+
+  await expect(page.getByTestId('open-sessions')).toHaveText('Сессии…')
+  await page.getByTestId('open-sessions').click()
+
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  const loading = dialog.getByTestId('sessions-loading')
+  await expect(loading).toBeVisible()
+  await expect(loading).toContainText('Загружаем сессии…')
+  await expect(dialog.locator('.session-modal-subtitle')).toHaveText('Загружаем сессии…')
+  await expect(dialog.getByText('Локальных сессий нет')).toHaveCount(0)
+
+  await expect(dialog.locator('.session-modal-subtitle')).toHaveText(
+    '3 локальных сессий',
+    { timeout: 10_000 },
+  )
+  await expect(loading).toHaveCount(0)
+})
+
+test('shows available sessions and hidden subagents consistently', async ({ page }) => {
+  const rows = codexSessions(12).map((row, index) =>
+    index < 4
+      ? {
+          ...row,
+          agent: {
+            threadId: row.id,
+            parentThreadId: 'root-thread',
+            path: `/root/agent-${index + 1}`,
+          },
+        }
+      : row,
+  )
+  await installTauriMock(page, rows)
+  await page.goto('/')
+
+  await expect(page.getByTestId('open-sessions')).toHaveText('Сессии (8)')
+  await page.getByTestId('open-sessions').click()
+
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  await expect(
+    dialog.getByText('8 локальных сессий · 4 субагента скрыто'),
+  ).toBeVisible()
+  await expect(dialog.locator('.session-row')).toHaveCount(8)
+
+  await dialog.locator('.session-chip', { hasText: 'Скрыты' }).click()
+  await expect(dialog.getByText('12 локальных сессий')).toBeVisible()
+  await expect(dialog.locator('.session-row')).toHaveCount(12)
+})
+
+test('truncates long titles with an ellipsis and keeps the full text', async ({ page }) => {
+  const longTitle =
+    'Improve the Codex session listing so that extremely long unbroken titles are truncated with an ellipsis instead of being silently clipped'
+  const rows = codexSessions(1).map((row) => ({ ...row, title: longTitle }))
+  await installTauriMock(page, rows)
+  await page.goto('/')
+  await page.getByTestId('open-sessions').click()
+
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  const title = dialog.locator('.session-row-title').first()
+  await expect(title).toHaveAttribute('title', longTitle)
+
+  const truncation = await title.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return {
+      textOverflow: style.textOverflow,
+      overflow: style.overflow,
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+    }
+  })
+  expect(truncation.textOverflow).toBe('ellipsis')
+  expect(truncation.overflow).toBe('hidden')
+  expect(truncation.scrollWidth).toBeGreaterThan(truncation.clientWidth)
+})
+
+test('filters by environment and opens the selected session', async ({ page }) => {  await installTauriMock(page, codexSessions(500))
   await page.goto('/')
   await page.getByTestId('open-sessions').click()
 

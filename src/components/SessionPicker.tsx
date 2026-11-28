@@ -5,6 +5,7 @@ import { formatRelative } from '../lib/format'
 import {
   availableEnvironments,
   availableSources,
+  defaultSessionCount,
   environmentCounts,
   environmentLabel,
   filterSessions,
@@ -12,6 +13,7 @@ import {
   sessionSourceLabel,
   sourceCounts,
   sourceLabel,
+  subagentSessionCount,
   type SessionEnvironmentFilter,
   type SessionGroup,
   type SessionSourceFilter,
@@ -21,6 +23,7 @@ interface SessionPickerProps {
   sessions: SessionMeta[]
   isTauri: boolean
   loading: boolean
+  sessionsLoading: boolean
   onDemo: () => void
   onOpenFile: () => void
   onSelectSession: (key: string) => void
@@ -42,6 +45,16 @@ const OVERSCAN = 8
 
 function rowHeight(row: Row): number {
   return row.kind === 'session' ? SESSION_ROW_HEIGHT : GROUP_ROW_HEIGHT
+}
+
+function hiddenSubagentsLabel(count: number): string {
+  const mod10 = count % 10
+  const mod100 = count % 100
+  if (mod10 === 1 && mod100 !== 11) return `${count} субагент скрыт`
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return `${count} субагента скрыто`
+  }
+  return `${count} субагентов скрыто`
 }
 
 function rowsForGroups(groups: SessionGroup[]): Row[] {
@@ -80,6 +93,7 @@ export function SessionPicker({
   sessions,
   isTauri,
   loading,
+  sessionsLoading,
   onDemo,
   onOpenFile,
   onSelectSession,
@@ -236,10 +250,21 @@ export function SessionPicker({
       }).length,
     [sessions, query, sourceFilter, includeSubagents],
   )
-  const subagentCount = useMemo(
-    () => sessions.filter((session) => session.agent).length,
-    [sessions],
-  )
+  const subagentCount = useMemo(() => subagentSessionCount(sessions), [sessions])
+  const defaultCount = useMemo(() => defaultSessionCount(sessions), [sessions])
+  const listedTotal = includeSubagents ? sessions.length : defaultCount
+  const subtitle =
+    sessionsLoading && sessions.length === 0
+      ? 'Загружаем сессии…'
+      : sessions.length === 0
+        ? 'Локальных сессий нет'
+        : visibleSessions.length === listedTotal
+          ? `${listedTotal} локальных сессий${
+              subagentCount > 0 && !includeSubagents
+                ? ` · ${hiddenSubagentsLabel(subagentCount)}`
+                : ''
+            }`
+          : `${visibleSessions.length} из ${listedTotal} сессий`
 
   useEffect(() => {
     if (!open) return
@@ -321,7 +346,15 @@ export function SessionPicker({
 
   let emptyState = null
   if (visibleSessions.length === 0) {
-    if (sessions.length === 0) {
+    if (sessionsLoading && sessions.length === 0) {
+      emptyState = (
+        <div className="session-empty" data-testid="sessions-loading">
+          <span className="session-spinner" aria-hidden="true" />
+          <strong>Загружаем сессии…</strong>
+          <p>Читаем локальные сессии opencode и Codex. Это может занять несколько секунд.</p>
+        </div>
+      )
+    } else if (sessions.length === 0) {
       emptyState = (
         <div className="session-empty">
           <strong>Локальных сессий нет</strong>
@@ -387,9 +420,11 @@ export function SessionPicker({
             onClick={openPicker}
             disabled={loading}
             data-testid="open-sessions"
+            aria-busy={sessionsLoading}
           >
-            Сессии
-            {sessions.length > 0 ? ` (${sessions.length})` : ''}
+            {sessionsLoading && sessions.length === 0
+              ? 'Сессии…'
+              : `Сессии${defaultCount > 0 ? ` (${defaultCount})` : ''}`}
           </button>
           <button
             type="button"
@@ -424,11 +459,7 @@ export function SessionPicker({
               <div>
                 <h2>Сессии</h2>
                 <span className="session-modal-subtitle">
-                  {sessions.length > 0
-                    ? visibleSessions.length === sessions.length
-                      ? `${sessions.length} локальных сессий`
-                      : `${visibleSessions.length} из ${sessions.length} сессий`
-                    : 'Локальных сессий нет'}
+                  {subtitle}
                 </span>
               </div>
               <button
@@ -547,7 +578,9 @@ export function SessionPicker({
                           setActive(sessionIndexByKey.get(row.key) ?? 0)
                         }
                       >
-                        <span className="session-row-title">{row.session.title}</span>
+                        <span className="session-row-title" title={row.session.title}>
+                          {row.session.title}
+                        </span>
                         <span className="session-row-meta">
                           <span className="session-badge">
                             {sessionSourceLabel(row.session)}
@@ -580,9 +613,11 @@ export function SessionPicker({
                 ↑/↓ — выбор, Enter — открыть, Esc — закрыть
               </span>
               <span>
-                {visibleSessions.length < sessions.length
-                  ? `${visibleSessions.length} из ${sessions.length}`
-                  : `${sessions.length} сессий`}
+                {sessionsLoading && sessions.length === 0
+                  ? 'Загружаем сессии…'
+                  : visibleSessions.length < listedTotal
+                    ? `${visibleSessions.length} из ${listedTotal}`
+                    : `${listedTotal} сессий`}
               </span>
             </div>
           </div>

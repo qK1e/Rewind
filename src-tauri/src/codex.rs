@@ -1,8 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use rusqlite::{Connection, OpenFlags};
@@ -49,7 +50,7 @@ pub struct SessionAgent {
     role: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSessionSummary {
     id: String,
@@ -75,7 +76,7 @@ struct CodexRoot {
 
 const MAX_SCAN_LINES: usize = 2_000;
 const MAX_SCAN_BYTES: u64 = 128 * 1024;
-const TITLE_LIMIT: usize = 80;
+const TITLE_LIMIT: usize = 500;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -439,11 +440,45 @@ fn message_text(payload: &Value) -> Option<String> {
 
 fn session_title(text: &str) -> String {
     let first_line = text.lines().next().unwrap_or("").trim();
-    let title: String = first_line.chars().take(TITLE_LIMIT).collect();
-    if title.is_empty() {
-        "Codex session".to_string()
+    if first_line.is_empty() {
+        return "Codex session".to_string();
+    }
+
+    let mut title: String = first_line.chars().take(TITLE_LIMIT).collect();
+    if first_line.chars().count() > TITLE_LIMIT {
+        title.push('…');
+    }
+    title
+}
+
+/// Убирает служебный verbatim-префикс Windows и приводит пути диска к виду `C:/...`.
+/// Исходный путь rollout-файла не меняется: он нужен для открытия сессии.
+fn normalize_display_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let stripped = if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = trimmed
+        .strip_prefix(r"\\?\")
+        .or_else(|| trimmed.strip_prefix(r"\\.\"))
+    {
+        rest.to_string()
     } else {
-        title
+        trimmed.to_string()
+    };
+
+    let bytes = stripped.as_bytes();
+    let is_drive_path = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    if is_drive_path {
+        stripped.replace('\\', "/")
+    } else {
+        stripped
     }
 }
 
@@ -484,11 +519,9 @@ fn read_summary(path: &Path, origin: &SessionOrigin) -> Option<CodexSessionSumma
                                 .map(str::to_string);
                         }
                         if directory.is_empty() {
-                            directory = payload
-                                .get("cwd")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string();
+                            directory = normalize_display_path(
+                                payload.get("cwd").and_then(Value::as_str).unwrap_or(""),
+                            );
                         }
                         if created_at.is_none() {
                             created_at = payload
@@ -756,7 +789,7 @@ fn read_index_file(
         .map_err(|error| error.to_string())?;
     let mut rows = statement.query([]).map_err(|error| error.to_string())?;
 
-    let mut sessions = Vec::new();
+    let mut candidates = Vec::new();
     while let Some(row) = rows.next().map_err(|error| error.to_string())? {
         if optional_i64(row, "archived").unwrap_or(0) != 0 {
             continue;
@@ -766,13 +799,6 @@ fn read_index_file(
             continue;
         };
         let path = resolve_rollout_path(root, &raw_path);
-        if !path.exists() {
-            continue;
-        }
-
-        let updated_at =
-            row_timestamp(row, "updated_at_ms", "updated_at").unwrap_or_else(|| mtime_ms(&path));
-        let created_at = row_timestamp(row, "created_at_ms", "created_at").unwrap_or(updated_at);
         let id = optional_string(row, "id").unwrap_or_else(|| fallback_id(&path));
         let thread_source = optional_string(row, "thread_source");
         let agent =
@@ -785,32 +811,195 @@ fn read_index_file(
                 )
             });
 
-        sessions.push(CodexSessionSummary {
+        candidates.push(IndexCandidate {
             id,
-            path: path.to_string_lossy().to_string(),
+            path,
             title: index_title(
                 optional_string(row, "title"),
                 optional_string(row, "first_user_message"),
             ),
-            directory: optional_string(row, "cwd").unwrap_or_default(),
-            created_at,
-            updated_at,
-            origin: root.origin.clone(),
+            directory: normalize_display_path(
+                &optional_string(row, "cwd").unwrap_or_default(),
+            ),
+            created_at: row_timestamp(row, "created_at_ms", "created_at"),
+            updated_at: row_timestamp(row, "updated_at_ms", "updated_at"),
             thread_source,
             agent,
         });
     }
+    drop(rows);
+    drop(statement);
+
+    let sessions = retain_parallel(candidates, |candidate| candidate.path.exists())
+        .into_iter()
+        .map(|candidate| {
+            let updated_at = candidate.updated_at.unwrap_or_else(|| mtime_ms(&candidate.path));
+            CodexSessionSummary {
+                id: candidate.id,
+                path: candidate.path.to_string_lossy().to_string(),
+                title: candidate.title,
+                directory: candidate.directory,
+                created_at: candidate.created_at.unwrap_or(updated_at),
+                updated_at,
+                origin: root.origin.clone(),
+                thread_source: candidate.thread_source,
+                agent: candidate.agent,
+            }
+        })
+        .collect();
 
     Ok(Some(sessions))
 }
 
+struct IndexCandidate {
+    id: String,
+    path: PathBuf,
+    title: String,
+    directory: String,
+    created_at: Option<i64>,
+    updated_at: Option<i64>,
+    thread_source: Option<String>,
+    agent: Option<SessionAgent>,
+}
+
+/// Проверяет элементы параллельно: проверка существования rollout-файлов
+/// по одному через UNC-пути WSL занимает основное время листинга.
+fn retain_parallel<T, F>(items: Vec<T>, predicate: F) -> Vec<T>
+where
+    T: Send,
+    F: Fn(&T) -> bool + Sync,
+{
+    if items.len() < 64 {
+        return items.into_iter().filter(|item| predicate(item)).collect();
+    }
+
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(4)
+        .clamp(1, 8)
+        .min(items.len());
+    if workers <= 1 {
+        return items.into_iter().filter(|item| predicate(item)).collect();
+    }
+
+    let chunk_size = items.len().div_ceil(workers);
+    let mut chunks: Vec<Vec<T>> = Vec::new();
+    let mut current = Vec::with_capacity(chunk_size);
+    for item in items {
+        current.push(item);
+        if current.len() == chunk_size {
+            chunks.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| {
+                let predicate = &predicate;
+                scope.spawn(move || {
+                    chunk
+                        .into_iter()
+                        .filter(|item| predicate(item))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    })
+}
+
+#[derive(Clone)]
+struct IndexCacheEntry {
+    mtime_ms: i64,
+    size: u64,
+    origin: SessionOrigin,
+    unc_root: Option<String>,
+    sessions: Vec<CodexSessionSummary>,
+}
+
+static INDEX_CACHE: OnceLock<Mutex<HashMap<PathBuf, IndexCacheEntry>>> = OnceLock::new();
+
+fn index_cache() -> &'static Mutex<HashMap<PathBuf, IndexCacheEntry>> {
+    INDEX_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn file_fingerprint(path: &Path) -> Option<(i64, u64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let mtime = metadata
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis() as i64;
+    Some((mtime, metadata.len()))
+}
+
+fn cached_index(
+    path: &Path,
+    mtime: i64,
+    size: u64,
+    root: &CodexRoot,
+) -> Option<Vec<CodexSessionSummary>> {
+    let cache = index_cache().lock().ok()?;
+    let entry = cache.get(path)?;
+    if entry.mtime_ms == mtime
+        && entry.size == size
+        && entry.origin == root.origin
+        && entry.unc_root == root.unc_root
+    {
+        Some(entry.sessions.clone())
+    } else {
+        None
+    }
+}
+
+fn store_index(
+    path: &Path,
+    mtime: i64,
+    size: u64,
+    root: &CodexRoot,
+    sessions: &[CodexSessionSummary],
+) {
+    if let Ok(mut cache) = index_cache().lock() {
+        cache.insert(
+            path.to_path_buf(),
+            IndexCacheEntry {
+                mtime_ms: mtime,
+                size,
+                origin: root.origin.clone(),
+                unc_root: root.unc_root.clone(),
+                sessions: sessions.to_vec(),
+            },
+        );
+    }
+}
+
 fn read_index(root: &CodexRoot) -> Option<Vec<CodexSessionSummary>> {
     let path = find_index(&root.home)?;
-    if let Ok(Some(sessions)) = read_index_file(&path, root) {
+    let (mtime, size) = file_fingerprint(&path)?;
+    if let Some(sessions) = cached_index(&path, mtime, size, root) {
         return Some(sessions);
     }
 
-    let copy = TempIndex::copy(&path).ok()?;
+    let sessions = read_index_with_fallback(&path, root)?;
+    store_index(&path, mtime, size, root, &sessions);
+    Some(sessions)
+}
+
+fn read_index_with_fallback(path: &Path, root: &CodexRoot) -> Option<Vec<CodexSessionSummary>> {
+    if let Ok(Some(sessions)) = read_index_file(path, root) {
+        return Some(sessions);
+    }
+
+    let copy = TempIndex::copy(path).ok()?;
     read_index_file(&copy.file, root).ok().flatten()
 }
 
@@ -829,22 +1018,40 @@ fn dedupe_and_sort(sessions: &mut Vec<CodexSessionSummary>) {
     });
 }
 
-fn list_sessions_from_roots(roots: Vec<CodexRoot>) -> Vec<CodexSessionSummary> {
-    let mut sessions = Vec::new();
-    for root in roots {
-        let mut root_sessions = match read_index(&root) {
-            Some(sessions) => sessions,
-            None => scan_root(&root),
-        };
-        sessions.append(&mut root_sessions);
+fn root_sessions(root: CodexRoot) -> Vec<CodexSessionSummary> {
+    match read_index(&root) {
+        Some(sessions) => sessions,
+        None => scan_root(&root),
     }
+}
+
+fn list_sessions_from_roots(roots: Vec<CodexRoot>) -> Vec<CodexSessionSummary> {
+    let mut sessions = if roots.len() <= 1 {
+        roots.into_iter().flat_map(root_sessions).collect()
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = roots
+                .into_iter()
+                .map(|root| scope.spawn(move || root_sessions(root)))
+                .collect();
+
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap_or_default())
+                .collect()
+        })
+    };
     dedupe_and_sort(&mut sessions);
     sessions
 }
 
 #[tauri::command]
-pub fn codex_list_sessions() -> Result<Vec<CodexSessionSummary>, String> {
-    Ok(list_sessions_from_roots(discover_roots()))
+pub async fn codex_list_sessions() -> Result<Vec<CodexSessionSummary>, String> {
+    // Список строится на blocking-пуле: чтение индексов и UNC-путей WSL
+    // не должно задерживать главный поток и отрисовку интерфейса.
+    tauri::async_runtime::spawn_blocking(|| list_sessions_from_roots(discover_roots()))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -972,7 +1179,7 @@ mod tests {
             .find(|session| session.id == "019f4103")
             .unwrap();
         assert_eq!(named.title, "Fix the login bug");
-        assert_eq!(named.directory, "C:\\work\\demo");
+        assert_eq!(named.directory, "C:/work/demo");
         assert_eq!(named.created_at, 1_783_502_185_944);
         assert!(named.path.ends_with(".jsonl"));
         assert_eq!(named.origin, SessionOrigin::windows());
@@ -1050,7 +1257,7 @@ mod tests {
             .find(|session| session.id == "thread-1")
             .unwrap();
         assert_eq!(session.title, "Indexed title");
-        assert_eq!(session.directory, "C:\\work\\demo");
+        assert_eq!(session.directory, "C:/work/demo");
         assert_eq!(session.created_at, 1_700_000_000_000);
         assert_eq!(session.updated_at, 1_700_000_100_000);
 
@@ -1343,5 +1550,210 @@ mod tests {
     #[test]
     fn discovery_does_not_panic() {
         let _ = discover_roots();
+    }
+
+    #[test]
+    fn normalizes_verbatim_display_paths() {
+        assert_eq!(
+            normalize_display_path(r"\\?\C:\Users\illia\project"),
+            "C:/Users/illia/project"
+        );
+        assert_eq!(
+            normalize_display_path(r"\\.\C:\Users\illia\project"),
+            "C:/Users/illia/project"
+        );
+        assert_eq!(
+            normalize_display_path(r"\\?\UNC\server\share\project"),
+            r"\\server\share\project"
+        );
+        assert_eq!(normalize_display_path("/home/user/project"), "/home/user/project");
+        assert_eq!(normalize_display_path("  "), "");
+    }
+
+    #[test]
+    fn normalizes_verbatim_directory_from_rollout() {
+        let home = fixture_home("verbatim-scan");
+        write_fixture(
+            &home,
+            "sessions/rollout-verbatim.jsonl",
+            &[r#"{"type":"session_meta","payload":{"id":"verbatim","cwd":"\\\\?\\C:\\work\\verbatim"}}"#],
+        );
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].directory, "C:/work/verbatim");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn normalizes_verbatim_directory_from_index() {
+        let home = fixture_home("verbatim-index");
+        let rollout = write_fixture(&home, "sessions/rollout-verbatim.jsonl", &["{}"]);
+        let connection = create_index(&home, 5);
+        connection
+            .execute(
+                "insert into threads (
+                    id, rollout_path, cwd, title, archived
+                ) values (?1, ?2, ?3, ?4, 0)",
+                rusqlite::params![
+                    "verbatim-index",
+                    rollout.to_string_lossy(),
+                    r"\\?\C:\work\indexed",
+                    "Indexed",
+                ],
+            )
+            .unwrap();
+        drop(connection);
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].directory, "C:/work/indexed");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn limits_long_titles_with_ellipsis() {
+        let home = fixture_home("long-title");
+        let long_title = "x".repeat(TITLE_LIMIT + 200);
+        let lines = vec![
+            r#"{"type":"session_meta","payload":{"id":"long-title"}}"#.to_string(),
+            format!(
+                r#"{{"type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{long_title}"}}]}}}}"#
+            ),
+        ];
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        write_fixture(&home, "sessions/rollout-long.jsonl", &refs);
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+        let title = &sessions[0].title;
+        assert_eq!(title.chars().count(), TITLE_LIMIT + 1);
+        assert!(title.ends_with('…'));
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn caches_index_between_calls() {
+        let home = fixture_home("cache-hit");
+        let rollout = write_fixture(&home, "sessions/rollout-cached.jsonl", &["{}"]);
+        let connection = create_index(&home, 5);
+        insert_index_row(
+            &connection,
+            "cached",
+            &rollout.to_string_lossy(),
+            "Cached",
+            "",
+            1_700_000_000_000,
+            1_700_000_100_000,
+            0,
+        );
+        drop(connection);
+
+        let roots = vec![windows_root(&home)];
+        let first = list_sessions_from_roots(roots.clone());
+        assert_eq!(first.len(), 1);
+
+        std::fs::remove_file(&rollout).unwrap();
+        let second = list_sessions_from_roots(roots);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id, "cached");
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn refreshes_index_cache_when_file_changes() {
+        let home = fixture_home("cache-invalidate");
+        let first_rollout = write_fixture(&home, "sessions/rollout-one.jsonl", &["{}"]);
+        let connection = create_index(&home, 5);
+        insert_index_row(
+            &connection,
+            "one",
+            &first_rollout.to_string_lossy(),
+            "One",
+            "",
+            1_700_000_000_000,
+            1_700_000_100_000,
+            0,
+        );
+        drop(connection);
+
+        let roots = vec![windows_root(&home)];
+        assert_eq!(list_sessions_from_roots(roots.clone()).len(), 1);
+
+        let second_rollout = write_fixture(&home, "sessions/rollout-two.jsonl", &["{}"]);
+        let connection = Connection::open(home.join("state_5.sqlite")).unwrap();
+        insert_index_row(
+            &connection,
+            "two",
+            &second_rollout.to_string_lossy(),
+            "Two",
+            "",
+            1_700_000_000_000,
+            1_700_000_200_000,
+            0,
+        );
+        drop(connection);
+
+        let sessions = list_sessions_from_roots(roots);
+        let ids: Vec<_> = sessions.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&"one"));
+        assert!(ids.contains(&"two"));
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn keeps_only_existing_rollouts_for_large_index() {
+        let home = fixture_home("large-index");
+        let mut rollouts = Vec::new();
+        for index in 0..5 {
+            rollouts.push(write_fixture(
+                &home,
+                &format!("sessions/rollout-existing-{index}.jsonl"),
+                &["{}"],
+            ));
+        }
+
+        let connection = create_index(&home, 5);
+        for index in 0..5 {
+            insert_index_row(
+                &connection,
+                &format!("existing-{index}"),
+                &rollouts[index].to_string_lossy(),
+                &format!("Existing {index}"),
+                "",
+                1_700_000_000_000,
+                1_700_000_100_000 + index as i64,
+                0,
+            );
+        }
+        for index in 0..495 {
+            insert_index_row(
+                &connection,
+                &format!("missing-{index}"),
+                &home
+                    .join("sessions")
+                    .join(format!("rollout-missing-{index}.jsonl"))
+                    .to_string_lossy(),
+                &format!("Missing {index}"),
+                "",
+                1_700_000_000_000,
+                1_700_000_100_000,
+                0,
+            );
+        }
+        drop(connection);
+
+        let sessions = list_sessions_from_roots(vec![windows_root(&home)]);
+        assert_eq!(sessions.len(), 5);
+        assert!(sessions
+            .iter()
+            .all(|session| session.id.starts_with("existing-")));
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

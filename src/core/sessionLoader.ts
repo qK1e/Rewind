@@ -17,6 +17,7 @@ import {
 } from './model'
 import { codexOriginFromPath, prepareSession } from './pipeline/prepareSession'
 import type { PrepareRequest, TextSource } from './pipeline/protocol'
+import { normalizeSessionPath } from '../lib/sessionList'
 
 interface OpencodeSessionSummary {
   id: string
@@ -69,7 +70,7 @@ export function codexSessionListItems(rows: CodexSessionSummary[]): SessionListI
     id: row.path,
     source: 'codex',
     title: row.title.trim() || 'Codex session',
-    directory: row.directory,
+    directory: normalizeSessionPath(row.directory),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     origin: row.origin ?? codexOriginFromPath(row.path),

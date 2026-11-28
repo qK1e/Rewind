@@ -70,12 +70,44 @@ export function groupKey(session: SessionMeta): string {
 }
 
 export function matchesQuery(session: SessionMeta, query: string): boolean {
-  const needle = query.trim().toLowerCase()
+  const needle = normalizeSessionPath(query).toLowerCase()
   if (!needle) return true
   return (
     session.title.toLowerCase().includes(needle) ||
-    (session.directory ?? '').toLowerCase().includes(needle)
+    normalizeSessionPath(session.directory ?? '')
+      .toLowerCase()
+      .includes(needle)
   )
+}
+
+/**
+ * Убирает служебный verbatim-префикс Windows и приводит пути диска
+ * к виду `C:/...`. Повторяет нормализацию Rust-слоя для поиска
+ * и данных из старых источников.
+ */
+export function normalizeSessionPath(path: string): string {
+  const trimmed = path.trim()
+  if (!trimmed) return ''
+
+  let stripped = trimmed
+  if (stripped.toLowerCase().startsWith('\\\\?\\unc\\')) {
+    stripped = `\\\\${stripped.slice(8)}`
+  } else if (stripped.startsWith('\\\\?\\') || stripped.startsWith('\\\\.\\')) {
+    stripped = stripped.slice(4)
+  }
+
+  if (/^[a-zA-Z]:[\\/]/.test(stripped)) {
+    return stripped.replace(/\\/g, '/')
+  }
+  return stripped
+}
+
+export function defaultSessionCount(sessions: SessionMeta[]): number {
+  return sessions.reduce((count, session) => count + (session.agent ? 0 : 1), 0)
+}
+
+export function subagentSessionCount(sessions: SessionMeta[]): number {
+  return sessions.length - defaultSessionCount(sessions)
 }
 
 export function filterSessions(sessions: SessionMeta[], filters: SessionFilters): SessionMeta[] {

@@ -85,7 +85,9 @@ function findLastBashIndex(replay: Replay | null, activeIndex: number): number {
 function App() {
   const player = usePlayer()
   const { loadSession } = player
+  const isTauri = isTauriRuntime()
   const [sessions, setSessions] = useState<SessionMeta[]>([])
+  const [sessionsLoading, setSessionsLoading] = useState(isTauri)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ path: string; autoPath: string | null } | null>(
@@ -96,7 +98,6 @@ function App() {
   const [focusEdits, setFocusEdits] = useState(false)
   const demoRequested = useRef(false)
   const loadController = useRef<AbortController | null>(null)
-  const isTauri = isTauriRuntime()
 
   const load = useCallback(
     async (request: () => PrepareRequest | Promise<PrepareRequest>) => {
@@ -131,17 +132,21 @@ function App() {
   useEffect(() => {
     if (!isTauri) return
     const loadSessions = async () => {
-      const [opencode, codex] = await Promise.allSettled([
-        listOpencodeSessions(),
-        listCodexSessions(),
-      ])
-      const merged: SessionMeta[] = []
-      if (opencode.status === 'fulfilled') merged.push(...opencode.value)
-      if (codex.status === 'fulfilled') merged.push(...codex.value)
-      setSessions(merged)
-      if (opencode.status === 'rejected') {
-        const cause = opencode.reason
-        setError(cause instanceof Error ? cause.message : String(cause))
+      try {
+        const [opencode, codex] = await Promise.allSettled([
+          listOpencodeSessions(),
+          listCodexSessions(),
+        ])
+        const merged: SessionMeta[] = []
+        if (opencode.status === 'fulfilled') merged.push(...opencode.value)
+        if (codex.status === 'fulfilled') merged.push(...codex.value)
+        setSessions(merged)
+        if (opencode.status === 'rejected') {
+          const cause = opencode.reason
+          setError(cause instanceof Error ? cause.message : String(cause))
+        }
+      } finally {
+        setSessionsLoading(false)
       }
     }
     void loadSessions()
@@ -562,6 +567,7 @@ function App() {
           sessions={sessions}
           isTauri={isTauri}
           loading={loading}
+          sessionsLoading={sessionsLoading}
           onDemo={() => load(createDemoRequest)}
           onOpenFile={openFile}
           onSelectSession={openSession}
