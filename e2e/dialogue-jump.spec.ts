@@ -73,6 +73,41 @@ test('jumps to a step when an inactive dialogue block is clicked', async ({ page
   await expect(page.locator('.bubble.user.is-active')).toContainText('Добавь в Counter')
 })
 
+test('keeps scroll position when clicking an old block after scrolling up', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 360 })
+  await loadDemoPaused(page)
+  await seek(page, steps[lastIndex].startMs)
+  await expect(page.getByTestId('step-position')).toHaveText(stepLabel(lastIndex))
+
+  const chat = page.getByTestId('chat-scroll')
+  await chat.evaluate((element) => {
+    element.scrollTop = 0
+    element.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  await expect.poll(async () => (await metrics(chat)).scrollTop).toBe(0)
+
+  const before = await metrics(chat)
+  expect(before.scrollHeight).toBeGreaterThan(before.clientHeight)
+
+  const oldBlock = page.locator('.bubble.user').first()
+  await expect(oldBlock).toBeVisible()
+  await oldBlock.click()
+  await expect(page.getByTestId('step-position')).toHaveText(stepLabel(userIndex))
+  await expect(page.locator('.bubble.user.is-active')).toBeVisible()
+
+  const after = await metrics(chat)
+  expect(after.scrollTop).toBeLessThanOrEqual(before.scrollTop + 1)
+
+  const blockBox = await page.locator('.bubble.user.is-active').boundingBox()
+  const chatBox = await chat.boundingBox()
+  expect(blockBox).not.toBeNull()
+  expect(chatBox).not.toBeNull()
+  if (blockBox && chatBox) {
+    expect(blockBox.y).toBeGreaterThanOrEqual(chatBox.y - 1)
+    expect(blockBox.y + blockBox.height).toBeLessThanOrEqual(chatBox.y + chatBox.height + 1)
+  }
+})
+
 test('keeps a clicked block visible and resumes following after manual scroll', async ({
   page,
 }) => {
