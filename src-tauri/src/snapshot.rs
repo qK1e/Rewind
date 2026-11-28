@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SnapshotFileDelta {
@@ -11,6 +12,31 @@ pub struct SnapshotFileDelta {
     pub before: Option<String>,
     pub after: Option<String>,
     pub binary: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotDeltaStep {
+    pub event_id: String,
+    /// Рабочая директория шага, если она отличается от директории сессии.
+    #[serde(default)]
+    pub worktree: Option<String>,
+    pub before_tree: String,
+    pub after_tree: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotStepDelta {
+    pub event_id: String,
+    pub files: Vec<SnapshotFileDelta>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotDeltaBatch {
+    pub steps: Vec<SnapshotStepDelta>,
+    pub unavailable: Option<String>,
 }
 
 fn snapshot_root() -> Result<PathBuf, String> {
@@ -259,6 +285,70 @@ pub(crate) fn snapshot_tree(
         .collect())
 }
 
+/// Ошибка означает, что снапшоты недоступны целиком, а не один шаг.
+fn snapshot_unavailable(error: &str) -> bool {
+    const MARKERS: [&str; 7] = [
+        "not found",
+        "not a valid object name",
+        "bad object",
+        "unable to read tree",
+        "could not get object info",
+        "could not read",
+        "does not exist",
+    ];
+    let lower = error.to_lowercase();
+    MARKERS.iter().any(|marker| lower.contains(marker))
+}
+
+/// Читает дельты шагов по порядку и прекращает обход при недоступности снапшотов.
+/// Репозиторий резолвится один раз на каждую встреченную рабочую директорию.
+pub(crate) fn snapshot_deltas(
+    root: &Path,
+    project_id: &str,
+    default_worktree: &str,
+    steps: &[SnapshotDeltaStep],
+) -> SnapshotDeltaBatch {
+    let mut repos: HashMap<String, Result<PathBuf, String>> = HashMap::new();
+    let mut collected = Vec::new();
+
+    for step in steps {
+        let worktree = step.worktree.as_deref().unwrap_or(default_worktree);
+        let repo = repos
+            .entry(worktree.to_string())
+            .or_insert_with(|| resolve_snapshot_repo(root, project_id, worktree));
+
+        let git_dir = match repo {
+            Ok(path) => path,
+            Err(error) => {
+                return SnapshotDeltaBatch {
+                    steps: collected,
+                    unavailable: Some(error.clone()),
+                };
+            }
+        };
+
+        match snapshot_delta(git_dir, worktree, &step.before_tree, &step.after_tree) {
+            Ok(files) => collected.push(SnapshotStepDelta {
+                event_id: step.event_id.clone(),
+                files,
+            }),
+            Err(error) => {
+                if snapshot_unavailable(&error) {
+                    return SnapshotDeltaBatch {
+                        steps: collected,
+                        unavailable: Some(error),
+                    };
+                }
+            }
+        }
+    }
+
+    SnapshotDeltaBatch {
+        steps: collected,
+        unavailable: None,
+    }
+}
+
 #[tauri::command]
 pub async fn opencode_snapshot_delta(
     project_id: String,
@@ -270,6 +360,20 @@ pub async fn opencode_snapshot_delta(
         let root = snapshot_root()?;
         let repo = resolve_snapshot_repo(&root, &project_id, &worktree)?;
         snapshot_delta(&repo, &worktree, &before_tree, &after_tree)
+    })
+    .await
+    .map_err(|error| format!("snapshot task failed: {error}"))?
+}
+
+#[tauri::command]
+pub async fn opencode_snapshot_deltas(
+    project_id: String,
+    worktree: String,
+    steps: Vec<SnapshotDeltaStep>,
+) -> Result<SnapshotDeltaBatch, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = snapshot_root()?;
+        Ok(snapshot_deltas(&root, &project_id, &worktree, &steps))
     })
     .await
     .map_err(|error| format!("snapshot task failed: {error}"))?
@@ -331,8 +435,13 @@ mod tests {
         git_in(project, &["rev-parse", "HEAD^{tree}"])
     }
 
-    fn snapshot_repo(root: &Path, project_id: &str, worktree: &Path) -> PathBuf {
-        let repo = root.join(project_id).join("repo");
+    fn snapshot_repo_named(
+        root: &Path,
+        project_id: &str,
+        name: &str,
+        worktree: &Path,
+    ) -> PathBuf {
+        let repo = root.join(project_id).join(name);
         fs::create_dir_all(&repo).unwrap();
         git_in(&repo, &["init", "--bare"]);
         let project_git = worktree.join(".git").join("objects");
@@ -347,6 +456,10 @@ mod tests {
         )
         .unwrap();
         repo
+    }
+
+    fn snapshot_repo(root: &Path, project_id: &str, worktree: &Path) -> PathBuf {
+        snapshot_repo_named(root, project_id, "repo", worktree)
     }
 
     #[test]
@@ -420,9 +533,145 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    fn step(event_id: &str, before: &str, after: &str) -> SnapshotDeltaStep {
+        SnapshotDeltaStep {
+            event_id: event_id.to_string(),
+            worktree: None,
+            before_tree: before.to_string(),
+            after_tree: after.to_string(),
+        }
+    }
+
     #[test]
-    fn lists_absolute_paths_from_tree() {
-        let root = temp_dir("tree");
+    fn reads_multiple_steps_in_order() {
+        let root = temp_dir("batch");
+        let project = root.join("project");
+        fs::create_dir_all(&project).unwrap();
+        git_in(&project, &["init"]);
+        fs::write(project.join("a.txt"), "one").unwrap();
+        let first = commit_files(&project, "first");
+        fs::write(project.join("a.txt"), "two").unwrap();
+        let second = commit_files(&project, "second");
+        fs::write(project.join("b.txt"), "new").unwrap();
+        let third = commit_files(&project, "third");
+        snapshot_repo(&root, "project-id", &project);
+
+        let batch = snapshot_deltas(
+            &root,
+            "project-id",
+            &project.display().to_string(),
+            &[
+                step("event-1", &first, &second),
+                step("event-2", &second, &third),
+            ],
+        );
+
+        assert!(batch.unavailable.is_none());
+        assert_eq!(batch.steps.len(), 2);
+        assert_eq!(batch.steps[0].event_id, "event-1");
+        assert!(batch.steps[0].files.iter().any(|file| file.path.ends_with("a.txt")));
+        assert_eq!(batch.steps[1].event_id, "event-2");
+        assert!(batch.steps[1].files.iter().any(|file| file.path.ends_with("b.txt")));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn resolves_snapshot_repo_per_step_worktree() {
+        let root = temp_dir("step-worktree");
+        let project_a = root.join("project-a");
+        fs::create_dir_all(&project_a).unwrap();
+        git_in(&project_a, &["init"]);
+        fs::write(project_a.join("a.txt"), "one").unwrap();
+        let a_before = commit_files(&project_a, "a-before");
+        fs::write(project_a.join("a.txt"), "two").unwrap();
+        let a_after = commit_files(&project_a, "a-after");
+
+        let project_b = root.join("project-b");
+        fs::create_dir_all(&project_b).unwrap();
+        git_in(&project_b, &["init"]);
+        fs::write(project_b.join("b.txt"), "one").unwrap();
+        let b_before = commit_files(&project_b, "b-before");
+        fs::write(project_b.join("b.txt"), "two").unwrap();
+        let b_after = commit_files(&project_b, "b-after");
+
+        snapshot_repo_named(&root, "project-id", "repo-a", &project_a);
+        snapshot_repo_named(&root, "project-id", "repo-b", &project_b);
+
+        let mut second = step("event-b", &b_before, &b_after);
+        second.worktree = Some(project_b.display().to_string());
+        let batch = snapshot_deltas(
+            &root,
+            "project-id",
+            &project_a.display().to_string(),
+            &[step("event-a", &a_before, &a_after), second],
+        );
+
+        assert!(batch.unavailable.is_none());
+        assert_eq!(batch.steps.len(), 2);
+        assert!(batch.steps[0].files.iter().any(|file| file.path.ends_with("a.txt")));
+        assert!(batch.steps[1].files.iter().any(|file| file.path.ends_with("b.txt")));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn stops_at_first_unavailable_tree() {
+        let root = temp_dir("early-exit");
+        let project = root.join("project");
+        fs::create_dir_all(&project).unwrap();
+        git_in(&project, &["init"]);
+        fs::write(project.join("a.txt"), "one").unwrap();
+        let before = commit_files(&project, "before");
+        fs::write(project.join("a.txt"), "two").unwrap();
+        let after = commit_files(&project, "after");
+        snapshot_repo(&root, "project-id", &project);
+        let missing = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+        let batch = snapshot_deltas(
+            &root,
+            "project-id",
+            &project.display().to_string(),
+            &[
+                step("event-missing", missing, &after),
+                step("event-valid", &before, &after),
+            ],
+        );
+
+        assert!(batch.steps.is_empty());
+        assert!(batch.unavailable.is_some());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn keeps_deltas_collected_before_unavailable_tree() {
+        let root = temp_dir("partial");
+        let project = root.join("project");
+        fs::create_dir_all(&project).unwrap();
+        git_in(&project, &["init"]);
+        fs::write(project.join("a.txt"), "one").unwrap();
+        let before = commit_files(&project, "before");
+        fs::write(project.join("a.txt"), "two").unwrap();
+        let after = commit_files(&project, "after");
+        snapshot_repo(&root, "project-id", &project);
+        let missing = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        let batch = snapshot_deltas(
+            &root,
+            "project-id",
+            &project.display().to_string(),
+            &[
+                step("event-valid", &before, &after),
+                step("event-missing", missing, &after),
+            ],
+        );
+
+        assert_eq!(batch.steps.len(), 1);
+        assert_eq!(batch.steps[0].event_id, "event-valid");
+        assert!(batch.unavailable.is_some());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lists_absolute_paths_from_tree() {        let root = temp_dir("tree");
         let project = root.join("project");
         fs::create_dir_all(project.join("src")).unwrap();
         git_in(&project, &["init"]);

@@ -44,10 +44,17 @@ export interface FsDelta {
   files: FileDelta[]
 }
 
+/** Признак того, что реконструкция ФС недоступна, но сессия загружена. */
+export interface SessionReconstruction {
+  status: 'unavailable'
+  reason?: string
+}
+
 export interface Session extends SessionMeta {
   version: typeof SESSION_FORMAT_VERSION
   events: SessionEvent[]
   fsDeltas?: FsDelta[]
+  reconstruction?: SessionReconstruction
 }
 
 interface EventBase {

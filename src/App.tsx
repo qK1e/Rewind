@@ -595,6 +595,18 @@ function App() {
             загрузка…
           </span>
         ) : null}
+        {player.session?.reconstruction?.status === 'unavailable' ? (
+          <span
+            className="badge warn"
+            data-testid="reconstruction-unavailable-badge"
+            title={
+              player.session.reconstruction.reason ??
+              'git-снапшоты сессии недоступны, показан fallback по tool-вызовам'
+            }
+          >
+            история изменений недоступна
+          </span>
+        ) : null}
       </header>
 
       <TransportBar

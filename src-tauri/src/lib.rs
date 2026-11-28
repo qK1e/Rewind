@@ -27,6 +27,7 @@ pub fn run() {
             opencode::load_text_session,
             codex::codex_list_sessions,
             snapshot::opencode_snapshot_delta,
+            snapshot::opencode_snapshot_deltas,
             snapshot::opencode_snapshot_tree,
         ])
         .run(tauri::generate_context!())
