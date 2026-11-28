@@ -13,6 +13,7 @@ import {
   type SessionAgent,
   type SessionMeta,
   type SessionOrigin,
+  type SessionReconstruction,
   type SessionSource,
 } from './model'
 import { codexOriginFromPath, prepareSession } from './pipeline/prepareSession'
@@ -24,6 +25,19 @@ interface OpencodeSessionSummary {
   directory: string
   createdAt: number
   updatedAt: number
+}
+
+/** Бюджет на подготовку дельт opencode: после него сессия открывается без реконструкции. */
+export const OPENCODE_DELTA_BUDGET_MS = 5_000
+
+interface SnapshotStepDelta {
+  eventId: string
+  files: FileDelta[]
+}
+
+interface SnapshotDeltaBatch {
+  steps: SnapshotStepDelta[]
+  unavailable?: string | null
 }
 
 export interface CodexSessionSummary {
@@ -107,33 +121,72 @@ async function fetchText(path: string): Promise<string> {
   return invoke<string>('load_text_session', { path })
 }
 
-async function loadOpencodeDeltas(raw: OpencodeRawSession): Promise<FsDelta[]> {
+async function loadOpencodeDeltas(raw: OpencodeRawSession): Promise<{
+  deltas: FsDelta[]
+  reconstruction?: SessionReconstruction
+}> {
   const plan = buildOpencodeSnapshotPlan(raw)
-  if (!plan) return []
+  if (!plan || plan.steps.length === 0) return { deltas: [] }
 
-  const deltas: FsDelta[] = []
-  for (const step of plan.steps) {
-    try {
-      const files = await invoke<FileDelta[]>('opencode_snapshot_delta', {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), OPENCODE_DELTA_BUDGET_MS)
+  })
+
+  try {
+    const response = await Promise.race([
+      invoke<SnapshotDeltaBatch>('opencode_snapshot_deltas', {
         projectId: plan.projectId,
         worktree: plan.worktree,
-        beforeTree: step.beforeTree,
-        afterTree: step.afterTree,
-      })
-      const usable = files.filter((file) => !file.binary || file.kind === 'delete')
-      if (usable.length > 0) deltas.push({ eventId: step.eventId, files: usable })
-    } catch {
-      continue
+        steps: plan.steps.map((step) => ({
+          eventId: step.eventId,
+          beforeTree: step.beforeTree,
+          afterTree: step.afterTree,
+        })),
+      }),
+      timeout,
+    ])
+
+    if (response === 'timeout') {
+      return {
+        deltas: [],
+        reconstruction: {
+          status: 'unavailable',
+          reason: `подготовка изменений заняла больше ${OPENCODE_DELTA_BUDGET_MS} мс`,
+        },
+      }
     }
+
+    const deltas: FsDelta[] = []
+    for (const step of response.steps) {
+      const usable = step.files.filter((file) => !file.binary || file.kind === 'delete')
+      if (usable.length > 0) deltas.push({ eventId: step.eventId, files: usable })
+    }
+
+    return {
+      deltas,
+      reconstruction: response.unavailable
+        ? { status: 'unavailable', reason: response.unavailable }
+        : undefined,
+    }
+  } catch (cause) {
+    return {
+      deltas: [],
+      reconstruction: {
+        status: 'unavailable',
+        reason: cause instanceof Error ? cause.message : String(cause),
+      },
+    }
+  } finally {
+    clearTimeout(timer)
   }
-  return deltas
 }
 
 /** Получает данные opencode через `invoke` и передаёт их в pipeline. */
 export async function createOpencodeSessionRequest(id: string): Promise<PrepareRequest> {
   const raw = await invoke<OpencodeRawSession>('opencode_load_session', { sessionId: id })
-  const deltas = await loadOpencodeDeltas(raw)
-  return { kind: 'opencode', raw, deltas }
+  const { deltas, reconstruction } = await loadOpencodeDeltas(raw)
+  return { kind: 'opencode', raw, deltas, reconstruction }
 }
 
 export async function loadOpencodeSession(id: string): Promise<Session> {

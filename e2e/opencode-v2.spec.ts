@@ -20,16 +20,24 @@ async function installTauriMock(page: Page) {
         }
         if (command === 'codex_list_sessions') return []
         if (command === 'opencode_load_session') return session
-        if (command === 'opencode_snapshot_delta') {
-          return [
-            {
-              path: 'C:/work/project/src/app.ts',
-              kind: 'modify',
-              before: 'one',
-              after: 'two',
-              binary: false,
-            },
-          ]
+        if (command === 'opencode_snapshot_deltas') {
+          return {
+            steps: [
+              {
+                eventId: 'msg-asst:3',
+                files: [
+                  {
+                    path: 'C:/work/project/src/app.ts',
+                    kind: 'modify',
+                    before: 'one',
+                    after: 'two',
+                    binary: false,
+                  },
+                ],
+              },
+            ],
+            unavailable: null,
+          }
         }
         throw new Error(`unexpected command ${command}`)
       },

@@ -1,6 +1,6 @@
 import type { OpencodeRawSession } from '../adapters/opencode'
 import type { Replay } from '../engine/replay'
-import type { FsDelta, Session, SessionSource } from '../model'
+import type { FsDelta, Session, SessionReconstruction, SessionSource } from '../model'
 
 /** Источники, которые приходят в pipeline готовым текстом лога. */
 export type TextSource = Exclude<SessionSource, 'opencode'>
@@ -27,6 +27,8 @@ export type PrepareRequest =
       kind: 'opencode'
       raw: OpencodeRawSession
       deltas: FsDelta[]
+      /** Заполняется, когда дельты не удалось получить из снапшотов. */
+      reconstruction?: SessionReconstruction
     }
   | {
       kind: 'session'

@@ -83,6 +83,7 @@ function buildSession(request: PrepareRequest): Session {
     case 'opencode': {
       const session = parseOpencodeSession(request.raw)
       if (request.deltas.length > 0) session.fsDeltas = request.deltas
+      if (request.reconstruction) session.reconstruction = request.reconstruction
       return session
     }
     case 'session':

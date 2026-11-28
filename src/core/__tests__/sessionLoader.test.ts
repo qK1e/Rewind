@@ -61,31 +61,39 @@ describe('loadOpencodeSession', () => {
   it('attaches reconstructed deltas with paths matching tool paths', async () => {
     invoke.mockImplementation((command: string) => {
       if (command === 'opencode_load_session') return Promise.resolve(raw())
-      if (command === 'opencode_snapshot_delta') {
-        return Promise.resolve([
-          {
-            path: 'C:/work/project/src/a.ts',
-            kind: 'modify',
-            before: 'one',
-            after: 'two',
-            binary: false,
-          },
-        ])
+      if (command === 'opencode_snapshot_deltas') {
+        return Promise.resolve({
+          steps: [
+            {
+              eventId: 'p1',
+              files: [
+                {
+                  path: 'C:/work/project/src/a.ts',
+                  kind: 'modify',
+                  before: 'one',
+                  after: 'two',
+                  binary: false,
+                },
+              ],
+            },
+          ],
+          unavailable: null,
+        })
       }
       return Promise.reject(new Error(`unexpected command ${command}`))
     })
 
     const session = await loadOpencodeSession('session-3')
 
-    expect(invoke).toHaveBeenCalledWith('opencode_snapshot_delta', {
+    expect(invoke).toHaveBeenCalledWith('opencode_snapshot_deltas', {
       projectId: 'project-1',
       worktree: 'C:/work/project',
-      beforeTree: 'tree-a',
-      afterTree: 'tree-b',
+      steps: [{ eventId: 'p1', beforeTree: 'tree-a', afterTree: 'tree-b' }],
     })
     expect(session.fsDeltas).toHaveLength(1)
     expect(session.fsDeltas?.[0]).toMatchObject({ eventId: 'p1' })
     expect(session.fsDeltas?.[0].files[0].path).toBe('C:/work/project/src/a.ts')
+    expect(session.reconstruction).toBeUndefined()
     expect(session.events[0].kind).toBe('tool')
     if (session.events[0].kind === 'tool') {
       expect(session.events[0].tool).toMatchObject({ path: 'C:/work/project/src/a.ts' })
@@ -95,34 +103,41 @@ describe('loadOpencodeSession', () => {
   it('attaches v2 deltas anchored to the last visible event', async () => {
     invoke.mockImplementation((command: string) => {
       if (command === 'opencode_load_session') return Promise.resolve(opencodeV2Raw())
-      if (command === 'opencode_snapshot_delta') {
-        return Promise.resolve([
-          {
-            path: 'C:/work/project/src/app.ts',
-            kind: 'modify',
-            before: 'one',
-            after: 'two',
-            binary: false,
-          },
-        ])
+      if (command === 'opencode_snapshot_deltas') {
+        return Promise.resolve({
+          steps: [
+            {
+              eventId: 'msg-asst:3',
+              files: [
+                {
+                  path: 'C:/work/project/src/app.ts',
+                  kind: 'modify',
+                  before: 'one',
+                  after: 'two',
+                  binary: false,
+                },
+              ],
+            },
+          ],
+          unavailable: null,
+        })
       }
       return Promise.reject(new Error(`unexpected command ${command}`))
     })
 
     const session = await loadOpencodeSession('ses_v2')
 
-    expect(invoke).toHaveBeenCalledWith('opencode_snapshot_delta', {
+    expect(invoke).toHaveBeenCalledWith('opencode_snapshot_deltas', {
       projectId: 'project-v2',
       worktree: 'C:/work/project',
-      beforeTree: 'tree-a',
-      afterTree: 'tree-b',
+      steps: [{ eventId: 'msg-asst:3', beforeTree: 'tree-a', afterTree: 'tree-b' }],
     })
     expect(session.fsDeltas).toHaveLength(1)
     expect(session.fsDeltas?.[0].eventId).toBe('msg-asst:3')
     expect(session.fsDeltas?.[0].files[0].path).toBe('C:/work/project/src/app.ts')
   })
 
-  it('keeps loading when snapshot data is unavailable', async () => {
+  it('keeps loading and marks reconstruction unavailable when snapshots fail', async () => {
     invoke.mockImplementation((command: string) => {
       if (command === 'opencode_load_session') return Promise.resolve(raw())
       return Promise.reject(new Error('snapshot repository not found'))
@@ -132,6 +147,44 @@ describe('loadOpencodeSession', () => {
 
     expect(session.fsDeltas).toBeUndefined()
     expect(session.events).toHaveLength(1)
+    expect(session.reconstruction).toEqual({
+      status: 'unavailable',
+      reason: 'snapshot repository not found',
+    })
+  })
+
+  it('keeps partial deltas and marks reconstruction unavailable', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'opencode_load_session') return Promise.resolve(raw())
+      if (command === 'opencode_snapshot_deltas') {
+        return Promise.resolve({
+          steps: [
+            {
+              eventId: 'p1',
+              files: [
+                {
+                  path: 'C:/work/project/src/a.ts',
+                  kind: 'modify',
+                  before: 'one',
+                  after: 'two',
+                  binary: false,
+                },
+              ],
+            },
+          ],
+          unavailable: 'git cat-file failed: Not a valid object name tree-b',
+        })
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`))
+    })
+
+    const session = await loadOpencodeSession('session-3')
+
+    expect(session.fsDeltas).toHaveLength(1)
+    expect(session.reconstruction).toEqual({
+      status: 'unavailable',
+      reason: 'git cat-file failed: Not a valid object name tree-b',
+    })
   })
 
   it('does not request snapshots when the session has no project id', async () => {
