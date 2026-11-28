@@ -25,6 +25,7 @@ import {
 } from './core/engine/replay'
 import { typedContent } from './core/engine/typing'
 import type { SessionMeta } from './core/model'
+import { isContentKnown, resolveDisplayPath } from './lib/codePanel'
 import { buildUnifiedDiff, changedLineNumbers, unifiedDiffStats } from './lib/diff'
 import { isAbortError, prepare } from './core/pipeline/client'
 import type { PrepareRequest } from './core/pipeline/protocol'
@@ -327,8 +328,9 @@ function App() {
   const stepPatchChanges = stepEvent?.kind === 'tool' ? (stepEvent.patchChanges ?? []) : []
   const patchCandidates = stepPatchChanges.map((change) => change.path)
   const patchAvailable = Boolean(stepPatch && (conflict || !activeStep?.fsDelta))
-  const patchPath =
-    patchCandidates.find((path) => files.has(path)) ?? patchCandidates[0] ?? null
+  const patchPath = patchAvailable
+    ? (patchCandidates.find((path) => files.has(path)) ?? patchCandidates[0] ?? null)
+    : null
   const autoDelta = deltaFileForPath(activeStep?.fsDelta ?? null, autoPath)
   const autoVisible = Boolean(
     autoPath && (files.has(autoPath) || conflict || autoDelta?.kind === 'delete'),
@@ -340,15 +342,14 @@ function App() {
       patchCandidates.includes(selection.path))
       ? selection.path
       : null
-  const displayPath =
-    selectedPath ??
-    (autoVisible
-      ? autoPath
-      : (patchPath ??
-        filePaths.find((path) => files.has(path)) ??
-        patchCandidates[0] ??
-        filePaths[0] ??
-        null))
+  const displayPath = resolveDisplayPath({
+    selectedPath,
+    autoPath,
+    autoVisible,
+    patchPath,
+    filePaths,
+    hasContent: (path) => files.has(path),
+  })
   const activeDelta = deltaFileForPath(activeStep?.fsDelta ?? null, displayPath)
   const patch = !patchAvailable
     ? null
@@ -374,6 +375,7 @@ function App() {
           : null
     : null
   const effectiveMode: FileViewMode = patchOnly ? 'diff' : viewMode
+  const contentKnown = isContentKnown(displayPath, files, beforeContent)
   const diffText = useMemo(() => {
     if (!activeChange || !displayPath) return null
     if (activeDelta) {
@@ -638,7 +640,7 @@ function App() {
             history={
               <FileHistoryControls
                 changeAvailable={activeChange}
-                contentAvailable={!patchOnly}
+                contentAvailable={!patchOnly && contentKnown}
                 mode={effectiveMode}
                 onModeChange={setViewMode}
                 filePosition={filePosition}
