@@ -18,6 +18,7 @@ import {
   sessionOptionKey,
 } from '../sessionLoader'
 import { claudeReadResult, claudeToolResult, claudeToolUse, claudeUser } from './fixtures/claude'
+import { opencodeV2Raw } from './fixtures/opencodeV2'
 
 function raw(): OpencodeRawSession {
   return {
@@ -89,6 +90,36 @@ describe('loadOpencodeSession', () => {
     if (session.events[0].kind === 'tool') {
       expect(session.events[0].tool).toMatchObject({ path: 'C:/work/project/src/a.ts' })
     }
+  })
+
+  it('attaches v2 deltas anchored to the last visible event', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'opencode_load_session') return Promise.resolve(opencodeV2Raw())
+      if (command === 'opencode_snapshot_delta') {
+        return Promise.resolve([
+          {
+            path: 'C:/work/project/src/app.ts',
+            kind: 'modify',
+            before: 'one',
+            after: 'two',
+            binary: false,
+          },
+        ])
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`))
+    })
+
+    const session = await loadOpencodeSession('ses_v2')
+
+    expect(invoke).toHaveBeenCalledWith('opencode_snapshot_delta', {
+      projectId: 'project-v2',
+      worktree: 'C:/work/project',
+      beforeTree: 'tree-a',
+      afterTree: 'tree-b',
+    })
+    expect(session.fsDeltas).toHaveLength(1)
+    expect(session.fsDeltas?.[0].eventId).toBe('msg-asst:3')
+    expect(session.fsDeltas?.[0].files[0].path).toBe('C:/work/project/src/app.ts')
   })
 
   it('keeps loading when snapshot data is unavailable', async () => {

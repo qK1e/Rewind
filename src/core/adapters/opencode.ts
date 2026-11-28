@@ -14,6 +14,8 @@ import { mapTool } from './tools'
 
 export interface OpencodeRawMessage {
   id: string
+  /** Тип сообщения v2: `user`, `assistant`, … Для устаревшей схемы отсутствует. */
+  type?: string
   time_created: number
   data: unknown
 }
@@ -32,6 +34,8 @@ export interface OpencodeRawSessionDetail {
 }
 
 export interface OpencodeRawSession {
+  /** Схема БД, из которой прочитана сессия. */
+  schema?: 'v1' | 'v2'
   session: OpencodeRawSessionDetail
   messages: OpencodeRawMessage[]
   parts: OpencodeRawPart[]
@@ -86,17 +90,42 @@ function toolStatus(value: unknown): ToolStatus {
   return 'pending'
 }
 
+function contentText(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined
+  const text = value
+    .filter(isRecord)
+    .map((item) => asOptionalString(item.text) ?? '')
+    .filter(Boolean)
+    .join('\n')
+  return text || undefined
+}
+
+function toolOutput(
+  state: Record<string, unknown>,
+  metadata: Record<string, unknown>,
+): string | undefined {
+  return (
+    asOptionalString(state.output) ??
+    asOptionalString(metadata.output) ??
+    contentText(state.content)
+  )
+}
+
 function readToolEvent(part: OpencodeRawPart, directory?: string): SessionEvent | null {
   const data = part.data
   if (!isRecord(data)) return null
 
   const state = isRecord(data.state) ? data.state : {}
-  const toolName = asString(data.tool, 'unknown')
-  const time = isRecord(state.time) ? state.time : {}
+  const toolName = asString(data.tool) || asString(data.name, 'unknown')
+  const partTime = isRecord(data.time) ? data.time : {}
+  const stateTime = isRecord(state.time) ? state.time : {}
   const metadata = isRecord(state.metadata) ? state.metadata : {}
   const filediff = isRecord(metadata.filediff) ? metadata.filediff : {}
-  const start = asNumber(time.start, part.time_created)
-  const end = asNumber(time.end, start)
+  const start = asNumber(stateTime.start, asNumber(partTime.created, part.time_created))
+  const end = asNumber(
+    stateTime.end,
+    asNumber(partTime.completed, asNumber(partTime.ran, start)),
+  )
   const status = toolStatus(state.status)
 
   let tool = resolveToolPath(mapTool(toolName, state.input), directory)
@@ -119,17 +148,67 @@ function readToolEvent(part: OpencodeRawPart, directory?: string): SessionEvent 
     kind: 'tool',
     id: part.id,
     ts: start,
-    callId: asString(data.callID, part.id),
+    callId: asString(data.callID, asString(data.id, part.id)),
     tool,
     status,
-    output: tool.name === 'read_file' ? undefined : asOptionalString(state.output),
+    output: tool.name === 'read_file' ? undefined : toolOutput(state, metadata),
     patch: asOptionalString(filediff.patch),
     isError: status === 'error',
     durationMs: Math.max(0, end - start),
   }
 }
 
+function messageData(message: OpencodeRawMessage): Record<string, unknown> {
+  return isRecord(message.data) ? message.data : {}
+}
+
+function isV2(raw: OpencodeRawSession): boolean {
+  return raw.schema === 'v2'
+}
+
+function sortParts(parts: OpencodeRawPart[]): OpencodeRawPart[] {
+  return [...parts].sort(
+    (a, b) => a.time_created - b.time_created || a.id.localeCompare(b.id),
+  )
+}
+
+/** Разворачивает `session_message.data.content` старых v2-сессий в псевдо-части. */
+function inlineParts(message: OpencodeRawMessage, data: Record<string, unknown>): OpencodeRawPart[] {
+  if (!Array.isArray(data.content)) return []
+  return data.content.flatMap((item, index) => {
+    if (!isRecord(item)) return []
+    const time = isRecord(item.time) ? item.time : {}
+    return [
+      {
+        id: asOptionalString(item.id) ?? `${message.id}:${index}`,
+        message_id: message.id,
+        time_created: asNumber(time.created, message.time_created),
+        data: item,
+      },
+    ]
+  })
+}
+
+function partsForMessage(
+  raw: OpencodeRawSession,
+  message: OpencodeRawMessage,
+  partsByMessage: Map<string, OpencodeRawPart[]>,
+): OpencodeRawPart[] {
+  const stored = partsByMessage.get(message.id)
+  if (stored && stored.length > 0) return stored
+  if (!isV2(raw)) return []
+  return inlineParts(message, messageData(message))
+}
+
+function partIsVisible(part: OpencodeRawPart): boolean {
+  const data = isRecord(part.data) ? part.data : {}
+  const type = asString(data.type)
+  if (type === 'text' || type === 'reasoning') return Boolean(asString(data.text))
+  return type === 'tool'
+}
+
 export function parseOpencodeSession(raw: OpencodeRawSession): Session {
+  const v2 = isV2(raw)
   const partsByMessage = new Map<string, OpencodeRawPart[]>()
   for (const part of raw.parts) {
     const list = partsByMessage.get(part.message_id)
@@ -137,18 +216,30 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
     else partsByMessage.set(part.message_id, [part])
   }
 
-  const messages = [...raw.messages].sort(
-    (a, b) => a.time_created - b.time_created || a.id.localeCompare(b.id),
-  )
+  const messages = [...raw.messages]
+    .filter((message) => !v2 || message.type === 'user' || message.type === 'assistant')
+    .sort((a, b) => a.time_created - b.time_created || a.id.localeCompare(b.id))
 
   const events: SessionEvent[] = []
 
   for (const message of messages) {
-    const data = isRecord(message.data) ? message.data : {}
-    const role = asString(data.role)
-    const parts = [...(partsByMessage.get(message.id) ?? [])].sort(
-      (a, b) => a.time_created - b.time_created || a.id.localeCompare(b.id),
-    )
+    const data = messageData(message)
+
+    if (v2 && message.type === 'user') {
+      const text = asString(data.text)
+      if (!text) continue
+      const time = isRecord(data.time) ? data.time : {}
+      events.push({
+        kind: 'user_message',
+        id: message.id,
+        ts: asNumber(time.created, message.time_created),
+        text,
+      })
+      continue
+    }
+
+    const role = v2 ? 'assistant' : asString(data.role)
+    const parts = sortParts(partsForMessage(raw, message, partsByMessage))
 
     for (const part of parts) {
       const partData = isRecord(part.data) ? part.data : {}
@@ -208,11 +299,7 @@ interface SnapshotAccumulator {
   lastEventId: string | null
 }
 
-export function buildOpencodeSnapshotPlan(raw: OpencodeRawSession): OpencodeSnapshotPlan | null {
-  const projectId = raw.session.project_id
-  const worktree = raw.session.directory
-  if (!projectId || !worktree) return null
-
+function buildV1SnapshotSteps(raw: OpencodeRawSession): OpencodeSnapshotStep[] {
   const partsByMessage = new Map<string, OpencodeRawPart[]>()
   for (const part of raw.parts) {
     const list = partsByMessage.get(part.message_id)
@@ -227,9 +314,7 @@ export function buildOpencodeSnapshotPlan(raw: OpencodeRawSession): OpencodeSnap
   let previousAfter: string | null = null
 
   for (const message of messages) {
-    const parts = [...(partsByMessage.get(message.id) ?? [])].sort(
-      (a, b) => a.time_created - b.time_created || a.id.localeCompare(b.id),
-    )
+    const parts = sortParts(partsByMessage.get(message.id) ?? [])
     let current: SnapshotAccumulator | null = null
 
     const ensure = (): SnapshotAccumulator => {
@@ -301,6 +386,65 @@ export function buildOpencodeSnapshotPlan(raw: OpencodeRawSession): OpencodeSnap
 
     finalize()
   }
+
+  return steps
+}
+
+function lastVisibleEventId(parts: OpencodeRawPart[]): string | null {
+  const visible = sortParts(parts).filter(partIsVisible)
+  return visible.length > 0 ? visible[visible.length - 1].id : null
+}
+
+function buildV2SnapshotSteps(
+  raw: OpencodeRawSession,
+  worktree: string,
+): OpencodeSnapshotStep[] {
+  const partsByMessage = new Map<string, OpencodeRawPart[]>()
+  for (const part of raw.parts) {
+    const list = partsByMessage.get(part.message_id)
+    if (list) list.push(part)
+    else partsByMessage.set(part.message_id, [part])
+  }
+
+  const messages = [...raw.messages]
+    .filter((message) => message.type === 'assistant')
+    .sort((a, b) => a.time_created - b.time_created || a.id.localeCompare(b.id))
+
+  const steps: OpencodeSnapshotStep[] = []
+
+  for (const message of messages) {
+    const data = messageData(message)
+    const snapshot = isRecord(data.snapshot) ? data.snapshot : null
+    if (!snapshot) continue
+
+    const beforeTree = asOptionalString(snapshot.start)
+    const afterTree = asOptionalString(snapshot.end)
+    if (!beforeTree || !afterTree || beforeTree === afterTree) continue
+
+    const eventId = lastVisibleEventId(partsForMessage(raw, message, partsByMessage))
+    if (!eventId) continue
+
+    steps.push({
+      eventId,
+      beforeTree,
+      afterTree,
+      files: asStringArray(snapshot.files).map((file) =>
+        resolveSessionPath(file, worktree),
+      ),
+    })
+  }
+
+  return steps
+}
+
+export function buildOpencodeSnapshotPlan(raw: OpencodeRawSession): OpencodeSnapshotPlan | null {
+  const projectId = raw.session.project_id
+  const worktree = raw.session.directory
+  if (!projectId || !worktree) return null
+
+  const steps = isV2(raw)
+    ? buildV2SnapshotSteps(raw, worktree)
+    : buildV1SnapshotSteps(raw)
 
   return { projectId, worktree, steps }
 }

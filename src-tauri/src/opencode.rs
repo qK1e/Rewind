@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -27,6 +27,8 @@ struct SessionDetail {
 #[derive(Serialize)]
 struct MessageRow {
     id: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    message_type: Option<String>,
     time_created: i64,
     data: Value,
 }
@@ -42,10 +44,22 @@ struct PartRow {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawSession {
+    schema: String,
     session: SessionDetail,
     messages: Vec<MessageRow>,
     parts: Vec<PartRow>,
 }
+
+const LEGACY_LIST_SQL: &str = "select id, title, directory, time_created, time_updated \
+     from session order by time_updated desc";
+
+const V2_LIST_SQL: &str = "select id, coalesce(title, ''), directory, time_created, time_updated \
+     from session_v2 where time_archived is null \
+     union all \
+     select s.id, coalesce(s.title, ''), s.directory, s.time_created, s.time_updated \
+     from session s \
+     where not exists (select 1 from session_v2 v where v.id = s.id) \
+     order by 5 desc";
 
 fn database_path() -> Result<PathBuf, String> {
     if let Ok(custom) = std::env::var("REWIND_OPENCODE_DB") {
@@ -94,16 +108,21 @@ fn db_error(error: rusqlite::Error) -> String {
     error.to_string()
 }
 
-#[tauri::command]
-pub fn opencode_list_sessions() -> Result<Vec<SessionSummary>, String> {
-    let connection = connect()?;
-    let mut statement = connection
-        .prepare(
-            "select id, title, directory, time_created, time_updated \
-             from session order by time_updated desc",
+fn has_v2_schema(connection: &Connection) -> Result<bool, String> {
+    let count: i64 = connection
+        .query_row(
+            "select count(*) from sqlite_master \
+             where type = 'table' \
+             and name in ('session_v2', 'session_message', 'session_part')",
+            [],
+            |row| row.get(0),
         )
         .map_err(db_error)?;
+    Ok(count == 3)
+}
 
+fn query_sessions(connection: &Connection, sql: &str) -> Result<Vec<SessionSummary>, String> {
+    let mut statement = connection.prepare(sql).map_err(db_error)?;
     let rows = statement
         .query_map([], |row| {
             Ok(SessionSummary {
@@ -120,31 +139,39 @@ pub fn opencode_list_sessions() -> Result<Vec<SessionSummary>, String> {
     for row in rows {
         sessions.push(row.map_err(db_error)?);
     }
-
     Ok(sessions)
 }
 
-#[tauri::command]
-pub fn opencode_load_session(session_id: String) -> Result<RawSession, String> {
-    let connection = connect()?;
+fn load_session_detail(
+    connection: &Connection,
+    session_id: &str,
+    table: &str,
+) -> Result<Option<SessionDetail>, String> {
+    let sql = format!(
+        "select id, project_id, coalesce(title, ''), directory, time_created, time_updated \
+         from {table} where id = ?1"
+    );
+    connection
+        .query_row(&sql, [session_id], |row| {
+            Ok(SessionDetail {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                title: row.get(2)?,
+                directory: row.get(3)?,
+                time_created: row.get(4)?,
+                time_updated: row.get(5)?,
+            })
+        })
+        .optional()
+        .map_err(db_error)
+}
 
-    let session = connection
-        .query_row(
-            "select id, project_id, title, directory, time_created, time_updated \
-             from session where id = ?1",
-            [&session_id],
-            |row| {
-                Ok(SessionDetail {
-                    id: row.get(0)?,
-                    project_id: row.get(1)?,
-                    title: row.get(2)?,
-                    directory: row.get(3)?,
-                    time_created: row.get(4)?,
-                    time_updated: row.get(5)?,
-                })
-            },
-        )
-        .map_err(|error| format!("session {session_id} not found: {error}"))?;
+fn load_legacy_session(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<RawSession, String> {
+    let session = load_session_detail(connection, session_id, "session")?
+        .ok_or_else(|| format!("session {session_id} not found"))?;
 
     let messages = {
         let mut statement = connection
@@ -155,10 +182,11 @@ pub fn opencode_load_session(session_id: String) -> Result<RawSession, String> {
             .map_err(db_error)?;
 
         let rows = statement
-            .query_map([&session_id], |row| {
+            .query_map([session_id], |row| {
                 let data: String = row.get(2)?;
                 Ok(MessageRow {
                     id: row.get(0)?,
+                    message_type: None,
                     time_created: row.get(1)?,
                     data: parse_json(data),
                 })
@@ -181,7 +209,7 @@ pub fn opencode_load_session(session_id: String) -> Result<RawSession, String> {
             .map_err(db_error)?;
 
         let rows = statement
-            .query_map([&session_id], |row| {
+            .query_map([session_id], |row| {
                 let data: String = row.get(3)?;
                 Ok(PartRow {
                     id: row.get(0)?,
@@ -200,10 +228,115 @@ pub fn opencode_load_session(session_id: String) -> Result<RawSession, String> {
     };
 
     Ok(RawSession {
+        schema: "v1".to_string(),
         session,
         messages,
         parts,
     })
+}
+
+fn load_v2_session(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Option<RawSession>, String> {
+    let Some(session) = load_session_detail(connection, session_id, "session_v2")? else {
+        return Ok(None);
+    };
+
+    let messages = {
+        let mut statement = connection
+            .prepare(
+                "select id, type, time_created, data from session_message \
+                 where session_id = ?1 and type in ('user', 'assistant') \
+                 order by time_created asc, seq asc",
+            )
+            .map_err(db_error)?;
+
+        let rows = statement
+            .query_map([session_id], |row| {
+                let data: String = row.get(3)?;
+                Ok(MessageRow {
+                    id: row.get(0)?,
+                    message_type: Some(row.get(1)?),
+                    time_created: row.get(2)?,
+                    data: parse_json(data),
+                })
+            })
+            .map_err(db_error)?;
+
+        let mut messages = Vec::new();
+        for row in rows {
+            messages.push(row.map_err(db_error)?);
+        }
+        messages
+    };
+
+    let parts = {
+        let mut statement = connection
+            .prepare(
+                "select message_id, ordinal, time_created, data from session_part \
+                 where session_id = ?1 order by time_created asc, ordinal asc",
+            )
+            .map_err(db_error)?;
+
+        let rows = statement
+            .query_map([session_id], |row| {
+                let message_id: String = row.get(0)?;
+                let ordinal: i64 = row.get(1)?;
+                let data: String = row.get(3)?;
+                let data = parse_json(data);
+                let id = data
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{message_id}:{ordinal}"));
+
+                Ok(PartRow {
+                    id,
+                    message_id,
+                    time_created: row.get(2)?,
+                    data,
+                })
+            })
+            .map_err(db_error)?;
+
+        let mut parts = Vec::new();
+        for row in rows {
+            parts.push(row.map_err(db_error)?);
+        }
+        parts
+    };
+
+    Ok(Some(RawSession {
+        schema: "v2".to_string(),
+        session,
+        messages,
+        parts,
+    }))
+}
+
+#[tauri::command]
+pub fn opencode_list_sessions() -> Result<Vec<SessionSummary>, String> {
+    let connection = connect()?;
+    if has_v2_schema(&connection)? {
+        query_sessions(&connection, V2_LIST_SQL)
+    } else {
+        query_sessions(&connection, LEGACY_LIST_SQL)
+    }
+}
+
+#[tauri::command]
+pub fn opencode_load_session(session_id: String) -> Result<RawSession, String> {
+    let connection = connect()?;
+
+    if has_v2_schema(&connection)? {
+        if let Some(raw) = load_v2_session(&connection, &session_id)? {
+            return Ok(raw);
+        }
+    }
+
+    load_legacy_session(&connection, &session_id)
 }
 
 #[tauri::command]
@@ -214,42 +347,56 @@ pub fn load_text_session(path: String) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
-    fn write_fixture() -> PathBuf {
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvGuard;
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            std::env::remove_var("REWIND_OPENCODE_DB");
+        }
+    }
+
+    const LEGACY_TABLES: &str = "create table session (
+            id text primary key,
+            project_id text not null,
+            title text not null,
+            directory text not null,
+            time_created integer not null,
+            time_updated integer not null
+        );
+        create table message (
+            id text primary key,
+            session_id text not null,
+            time_created integer not null,
+            data text not null
+        );
+        create table part (
+            id text primary key,
+            session_id text not null,
+            message_id text not null,
+            time_created integer not null,
+            data text not null
+        );";
+
+    fn fixture_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rewind-opencode-test-{}",
+            "rewind-opencode-test-{}-{name}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_fixture() -> PathBuf {
+        let dir = fixture_dir("legacy");
         let db = dir.join("opencode.db");
 
         let connection = Connection::open(&db).unwrap();
-        connection
-            .execute_batch(
-                "create table session (
-                    id text primary key,
-                    project_id text not null,
-                    title text not null,
-                    directory text not null,
-                    time_created integer not null,
-                    time_updated integer not null
-                );
-                create table message (
-                    id text primary key,
-                    session_id text not null,
-                    time_created integer not null,
-                    data text not null
-                );
-                create table part (
-                    id text primary key,
-                    session_id text not null,
-                    message_id text not null,
-                    time_created integer not null,
-                    data text not null
-                );",
-            )
-            .unwrap();
+        connection.execute_batch(LEGACY_TABLES).unwrap();
 
         connection
             .execute(
@@ -291,10 +438,82 @@ mod tests {
         db
     }
 
+    fn write_v2_fixture(name: &str) -> PathBuf {
+        let dir = fixture_dir(name);
+        let db = dir.join("opencode.db");
+        let connection = Connection::open(&db).unwrap();
+
+        connection.execute_batch(LEGACY_TABLES).unwrap();
+        connection
+            .execute_batch(
+                "create table session_v2 (
+                    id text primary key,
+                    project_id text not null,
+                    title text,
+                    directory text not null,
+                    time_created integer not null,
+                    time_updated integer not null,
+                    time_archived integer
+                );
+                create table session_message (
+                    id text primary key,
+                    session_id text not null,
+                    type text not null,
+                    seq integer not null,
+                    time_created integer not null,
+                    time_updated integer not null,
+                    data text not null
+                );
+                create table session_part (
+                    message_id text not null,
+                    session_id text not null,
+                    ordinal integer not null,
+                    type text not null,
+                    call_id text,
+                    time_created integer not null,
+                    time_updated integer not null,
+                    data text not null,
+                    primary key(message_id, ordinal)
+                );",
+            )
+            .unwrap();
+
+        connection
+            .execute_batch(
+                "insert into session_v2 values
+                    ('s-new', 'project-v2', 'New session', 'C:/work', 1, 30, null),
+                    ('s-archived', 'project-v2', 'Archived', 'C:/work', 1, 25, 5),
+                    ('s-old', 'project-v2', 'Old session', 'C:/work', 1, 20, null);
+                insert into session values
+                    ('s-old', 'project-v2', 'Old legacy copy', 'C:/work', 1, 20),
+                    ('s-legacy', 'project-legacy', 'Legacy only', 'C:/work', 1, 10);
+                insert into session_message values
+                    ('m-user', 's-new', 'user', 0, 2, 2, '{\"text\":\"hello\",\"time\":{\"created\":2}}'),
+                    ('m-asst', 's-new', 'assistant', 1, 3, 5, '{\"content\":[],\"snapshot\":{\"start\":\"tree-a\",\"end\":\"tree-b\",\"files\":[\"src/a.ts\"]}}'),
+                    ('m-old-user', 's-old', 'user', 0, 2, 2, '{\"text\":\"old hello\",\"time\":{\"created\":2}}'),
+                    ('m-old-asst', 's-old', 'assistant', 1, 3, 4, '{\"content\":[{\"type\":\"text\",\"text\":\"inline answer\"}],\"snapshot\":{\"start\":\"tree-old-a\",\"end\":\"tree-old-b\",\"files\":[\"src/old.ts\"]}}'),
+                    ('m-legacy', 's-legacy', 'user', 0, 7, 7, '{\"role\":\"user\"}');
+                insert into session_part values
+                    ('m-asst', 's-new', 0, 'text', null, 4, 4, '{\"type\":\"text\",\"text\":\"hi\"}'),
+                    ('m-asst', 's-new', 1, 'tool', 'call-1', 5, 5, '{\"type\":\"tool\",\"id\":\"call-1\",\"name\":\"write\",\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"src/a.ts\",\"content\":\"x\"},\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]},\"time\":{\"created\":5,\"completed\":6}}');
+                insert into message values ('m-legacy', 's-legacy', 7, '{\"role\":\"user\"}');
+                insert into part values ('p-legacy', 's-legacy', 'm-legacy', 7, '{\"type\":\"text\",\"text\":\"legacy\"}');",
+            )
+            .unwrap();
+
+        db
+    }
+
+    fn use_database(db: &PathBuf) -> EnvGuard {
+        std::env::set_var("REWIND_OPENCODE_DB", db);
+        EnvGuard
+    }
+
     #[test]
     fn reads_opencode_database() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let db = write_fixture();
-        std::env::set_var("REWIND_OPENCODE_DB", &db);
+        let _env = use_database(&db);
 
         let sessions = opencode_list_sessions().unwrap();
         assert_eq!(sessions.len(), 1);
@@ -303,6 +522,7 @@ mod tests {
         assert_eq!(sessions[0].directory, "C:/work");
 
         let raw = opencode_load_session("s1".to_string()).unwrap();
+        assert_eq!(raw.schema, "v1");
         assert_eq!(raw.session.directory, "C:/work");
         assert_eq!(raw.session.project_id, "project-1");
         assert_eq!(raw.messages.len(), 2);
@@ -311,9 +531,11 @@ mod tests {
         assert_eq!(raw.parts[1].data["state"]["input"]["content"], "x");
 
         let payload = serde_json::to_value(&raw).unwrap();
+        assert_eq!(payload["schema"], "v1");
         assert_eq!(payload["session"]["project_id"], "project-1");
         assert!(payload["session"].get("time_created").is_some());
         assert!(payload["messages"][0].get("time_created").is_some());
+        assert!(payload["messages"][0].get("type").is_none());
         assert!(payload["parts"][0].get("message_id").is_some());
         assert!(payload["parts"][0].get("time_created").is_some());
         assert!(payload["parts"][0].get("messageId").is_none());
@@ -323,7 +545,72 @@ mod tests {
         assert!(summaries[0].get("updatedAt").is_some());
         assert!(summaries[0].get("created_at").is_none());
 
-        std::env::remove_var("REWIND_OPENCODE_DB");
+        drop(_env);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn lists_v2_sessions_without_archived_or_duplicates() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let db = write_v2_fixture("v2-list");
+        let _env = use_database(&db);
+
+        let sessions = opencode_list_sessions().unwrap();
+        let ids: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(ids, vec!["s-new", "s-old", "s-legacy"]);
+        assert_eq!(
+            sessions
+                .iter()
+                .filter(|session| session.id == "s-old")
+                .count(),
+            1
+        );
+        assert!(sessions.iter().all(|session| session.id != "s-archived"));
+
+        drop(_env);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn loads_v2_session_and_falls_back_to_legacy() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let db = write_v2_fixture("v2-load");
+        let _env = use_database(&db);
+
+        let raw = opencode_load_session("s-new".to_string()).unwrap();
+        assert_eq!(raw.schema, "v2");
+        assert_eq!(raw.session.project_id, "project-v2");
+        assert_eq!(raw.messages.len(), 2);
+        assert_eq!(raw.messages[1].message_type.as_deref(), Some("assistant"));
+        assert_eq!(raw.parts.len(), 2);
+        assert_eq!(raw.parts[0].id, "m-asst:0");
+        assert_eq!(raw.parts[1].id, "call-1");
+        assert_eq!(raw.parts[1].data["name"], "write");
+
+        let payload = serde_json::to_value(&raw).unwrap();
+        assert_eq!(payload["schema"], "v2");
+        assert_eq!(payload["messages"][1]["type"], "assistant");
+        assert_eq!(payload["parts"][0]["id"], "m-asst:0");
+
+        let old = opencode_load_session("s-old".to_string()).unwrap();
+        assert_eq!(old.schema, "v2");
+        assert!(old.parts.is_empty());
+        assert_eq!(
+            old.messages[1].data["content"][0]["text"],
+            "inline answer"
+        );
+
+        let legacy = opencode_load_session("s-legacy".to_string()).unwrap();
+        assert_eq!(legacy.schema, "v1");
+        assert_eq!(legacy.session.title, "Legacy only");
+        assert_eq!(legacy.messages.len(), 1);
+        assert_eq!(legacy.parts.len(), 1);
+
+        let legacy_payload = serde_json::to_value(&legacy).unwrap();
+        assert_eq!(legacy_payload["schema"], "v1");
+        assert!(legacy_payload["messages"][0].get("type").is_none());
+
+        drop(_env);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 }
