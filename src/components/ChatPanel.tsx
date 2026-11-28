@@ -76,9 +76,15 @@ export function ChatPanel({
     rowsRef.current = rows
     activeIndexRef.current = activeIndex
     onStepSelectRef.current = onStepSelect
+  }, [rows, activeIndex, onStepSelect])
+
+  // Новая сессия или другой набор блоков начинает следование от нижней границы.
+  // Смена активного шага не должна включать автоследование: иначе клик по
+  // старому блоку возвращает панель к концу списка.
+  useLayoutEffect(() => {
     stickRef.current = true
     outputStickRef.current = true
-  }, [rows, activeIndex, onStepSelect])
+  }, [rows])
 
   const handleScroll = useCallback(() => {
     const scroll = scrollRef.current

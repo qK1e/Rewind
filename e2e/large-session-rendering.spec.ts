@@ -203,6 +203,33 @@ test('limits mounted rows and navigates a long session', async ({ page }) => {
   ).toHaveClass(/is-selected/)
 })
 
+test('keeps scroll position when clicking an old block in a long session', async ({ page }) => {
+  await installLargeSessionMock(page)
+  await openLargeSession(page)
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+  await seekToEnd(page)
+
+  const chat = page.getByTestId('chat-scroll')
+  await chat.evaluate((element) => {
+    element.scrollTop = 0
+    element.dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  await expect.poll(() => chat.evaluate((element) => element.scrollTop)).toBe(0)
+
+  const before = await chat.evaluate((element) => element.scrollTop)
+  const oldRow = chat.locator('[data-step-index="3"]')
+  await expect(oldRow).toBeVisible()
+  await oldRow.click()
+  await expect(page.getByTestId('step-position')).toContainText('4/')
+
+  await page.waitForTimeout(200)
+  const after = await chat.evaluate((element) => element.scrollTop)
+  expect(after).toBeLessThanOrEqual(before + 1)
+  expect(await nearBottom(page, '[data-testid="chat-scroll"]')).toBe(false)
+  await expect.poll(() => activeRowVisible(page)).toBe(true)
+})
+
 test('inactive rows do not re-render while the active step plays', async ({ page }) => {
   await page.goto('/?demo=1')
   await expect(page.getByTestId('session-title')).toBeVisible()
