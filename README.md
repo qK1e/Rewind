@@ -273,3 +273,4 @@ e2e/                  Playwright-сценарии
 
 ### Релиз
 - Desktop e2e через `tauri-driver` + msedgedriver (реальные invoke-команды и SQLite).
+- Сертификат Authenticode для установщиков: сейчас сборка выходит без него, и SmartScreen предупреждает о неизвестном издателе. Бесплатно — только для открытого исходного кода через SignPath Foundation (нужен публичный репозиторий, OSI-лицензия и облачная подпись вместо PFX); Certum Open Source стоит от €49 и требует карту/считыватель. Платно — Azure Artifact Signing (~$9.99/мес, физлицам только США и Канада) или OV-сертификат ($150–300/год). После получения сертификата добавить `WINDOWS_CERTIFICATE` и `WINDOWS_CERTIFICATE_PASSWORD` в секреты CI; для облачной подписи доработать workflow.
