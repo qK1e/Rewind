@@ -242,7 +242,7 @@ async function installOpencodeLiveMock(page: Page) {
           }
 
     const windows = {
-      invoke: async (command: string) => {
+      invoke: async (command: string, callArgs?: Record<string, unknown>) => {
         if (command === 'opencode_list_sessions') {
           return [
             {
@@ -258,11 +258,13 @@ async function installOpencodeLiveMock(page: Page) {
         if (command === 'opencode_load_session') return initial
         if (command === 'opencode_session_version') return version()
         if (command === 'opencode_load_session_since') {
+          const since = callArgs?.since as { maxUpdated?: number } | undefined
+          const hasNew = live.changed && Number(since?.maxUpdated ?? 0) < 20
           return {
             schema: 'v2',
             full: false,
             session: { ...initial.session, time_updated: live.changed ? 20 : 10 },
-            messages: live.changed
+            messages: hasNew
               ? [
                   {
                     id: 'u2',

@@ -149,8 +149,8 @@ describe('usePlayer live updates', () => {
       player.seekToNew()
     })
     expect(player.newSteps).toBe(0)
-    expect(player.frontierTime).toBe(update.steps[base.events.length].startMs)
-    expect(player.time).toBe(player.frontierTime)
+    expect(player.frontierTime).toBe(update.totalMs)
+    expect(player.time).toBe(update.steps[base.events.length].startMs)
   })
 
   it('continues playback when both cursors are at the end', () => {

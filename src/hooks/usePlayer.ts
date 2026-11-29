@@ -149,7 +149,12 @@ export function usePlayer() {
     const start = newStartRef.current
     if (start === null) return
     const total = totalRef.current
-    applyCursors(seekTo(timelineMsRef.current === null ? Math.min(start, total) : total, total))
+    if (timelineMsRef.current === null) {
+      // Показываем все новые блоки, а активным делаем первый из них.
+      applyCursors({ current: total, retro: Math.min(start, total) })
+    } else {
+      applyCursors({ current: total, retro: total })
+    }
     stepTargetRef.current = null
     setPlaying(false)
     newStartRef.current = null

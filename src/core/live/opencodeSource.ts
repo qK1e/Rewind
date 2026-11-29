@@ -17,6 +17,7 @@ import {
   type LiveSessionSource,
   type LiveVersion,
   type OpencodeSessionDelta,
+  type OpencodeVersion,
 } from './types'
 
 function stepSignature(step: OpencodeSnapshotStep): string {
@@ -56,6 +57,9 @@ export class OpencodeLiveSource implements LiveSessionSource {
   private deltas = new Map<string, FsDelta>()
   private snapshotSteps = new Map<string, OpencodeSnapshotStep>()
   private reconstruction: SessionReconstruction | undefined
+  // Версия, до которой данные уже прочитаны. Не путать с версией из probe():
+  // `since` должен указывать на прошлое чтение, иначе запрос не вернёт новые строки.
+  private cursor: OpencodeVersion | null = null
   private readonly sessionId: string
   private readonly transport: LiveTransport
 
@@ -81,8 +85,12 @@ export class OpencodeLiveSource implements LiveSessionSource {
   }
 
   async initialRequest(): Promise<PrepareRequest> {
+    // Версия берётся до полного чтения: строки, появившиеся между вызовами,
+    // будут дочитаны первым опросом, а upsert по id не даст дублей.
+    const version = await this.guard(() => this.transport.opencodeVersion(this.sessionId))
     const raw = await this.guard(() => this.transport.loadOpencode(this.sessionId))
     this.applyRaw(raw, true)
+    this.cursor = version
 
     const plan = buildOpencodeSnapshotPlan(raw)
     const batch = plan ? await this.transport.snapshotDeltas(plan) : { steps: [] }
@@ -102,8 +110,9 @@ export class OpencodeLiveSource implements LiveSessionSource {
     }
 
     const delta = await this.guard(() =>
-      this.transport.opencodeSince(this.sessionId, version.opencode),
+      this.transport.opencodeSince(this.sessionId, this.cursor ?? version.opencode),
     )
+    this.cursor = version.opencode
     this.applyDelta(delta)
 
     const plan = buildOpencodeSnapshotPlan(this.raw())
@@ -154,6 +163,7 @@ export class OpencodeLiveSource implements LiveSessionSource {
     this.snapshotSteps.clear()
     this.locations = []
     this.detail = null
+    this.cursor = null
     this.reconstruction = undefined
   }
 

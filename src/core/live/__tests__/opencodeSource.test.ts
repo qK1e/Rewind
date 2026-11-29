@@ -46,6 +46,7 @@ function version(overrides: Partial<OpencodeVersion> = {}): OpencodeVersion {
 class FakeOpencodeTransport implements LiveTransport {
   current = version()
   sinceResult: OpencodeSessionDelta | null = null
+  sinceCalls: OpencodeVersion[] = []
   plans: OpencodeSnapshotPlan[] = []
   batch: SnapshotDeltaBatch = { steps: [] }
 
@@ -61,7 +62,8 @@ class FakeOpencodeTransport implements LiveTransport {
     return this.current
   }
 
-  async opencodeSince(): Promise<OpencodeSessionDelta> {
+  async opencodeSince(_sessionId: string, since: OpencodeVersion): Promise<OpencodeSessionDelta> {
+    this.sinceCalls.push(since)
     if (!this.sinceResult) throw new Error('no since result')
     return this.sinceResult
   }
@@ -139,6 +141,7 @@ describe('OpencodeLiveSource', () => {
       expect(update.delta.messages[0].id).toBe('a2')
       expect(update.deltas.map((delta) => delta.eventId)).toEqual(['p2'])
     }
+    expect(transport.sinceCalls[0]?.maxUpdated).toBe(10)
     expect(transport.plans.at(-1)?.steps.map((step) => step.eventId)).toEqual(['p2'])
 
     // Повторный опрос без изменений не должен заново запрашивать дельты.
@@ -153,6 +156,7 @@ describe('OpencodeLiveSource', () => {
     }
     await source.readUpdate(await source.probe())
     expect(transport.plans.length).toBe(planCount)
+    expect(transport.sinceCalls.at(-1)?.maxUpdated).toBe(20)
   })
 
   it('replaces accumulated rows on full re-read (v1 and deletions)', async () => {
