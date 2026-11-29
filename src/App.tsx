@@ -236,18 +236,22 @@ function App() {
       : 0
   // Пошаговая остановка стоит на миллисекунду раньше границы, но блок уже
   // раскрыт целиком: не показываем недопечатанный текст и бейдж «печатает…».
-  const stepEnd = focusMode
-    ? (focusPoint?.segment.focusEnd ?? null)
-    : activeStep
-      ? activeStep.startMs + activeStep.durationMs
-      : null
+  const realStepEnd = activeStep ? activeStep.startMs + activeStep.durationMs : null
+  const stepEnd = focusMode ? (focusPoint?.segment.focusEnd ?? null) : realStepEnd
   const atStepEnd =
     player.stepMode &&
     !player.playing &&
     stepEnd !== null &&
     Math.abs(stepEnd - player.time) <= STEP_END_EPSILON_MS
   const fraction = atStepEnd ? 1 : revealedFraction
-  const chatTime = focusMode ? (focusPoint?.realTime ?? 0) : player.time
+  // ChatPanel раскрывает текст по времени шага, поэтому на остановке передаём
+  // ему конец шага: иначе последний символ остаётся недопечатанным.
+  const chatTime =
+    atStepEnd && realStepEnd !== null
+      ? realStepEnd
+      : focusMode
+        ? (focusPoint?.realTime ?? 0)
+        : player.time
   const stepPosition = focusMode
     ? focusPoint
       ? { current: focusPoint.segmentIndex + 1, total: focusTimeline.segments.length }

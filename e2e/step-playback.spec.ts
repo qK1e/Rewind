@@ -21,6 +21,13 @@ if (editCount < 2) throw new Error('demo session needs at least two edits')
 const writeEnd = steps[writeIndex].startMs + steps[writeIndex].durationMs
 const firstEditEnd = focusTimeline.segments[0].focusEnd
 
+const messageStep = steps.find((step) => step.event.kind === 'user_message')
+if (!messageStep || messageStep.event.kind !== 'user_message' || !messageStep.event.text) {
+  throw new Error('demo session is missing a user message')
+}
+const messageIndex = steps.indexOf(messageStep)
+const messageText = messageStep.event.text
+
 function stepLabel(index: number): string {
   return `${index + 1}/${steps.length}`
 }
@@ -75,6 +82,22 @@ test('stops at the end of a block and plays the next one on demand', async ({ pa
   await expect(page.getByTestId('play-toggle')).toHaveText('▶')
   await expect(page.getByTestId('step-position')).toHaveText(stepLabel(writeIndex + 1))
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('reveals the whole dialogue block when stopped at its end', async ({ page }) => {
+  await loadDemoPaused(page)
+  await seek(page, messageStep.startMs)
+  await expect(page.getByTestId('step-position')).toHaveText(stepLabel(messageIndex))
+
+  await page.getByTestId('step-mode').click()
+  await page.getByTestId('speed-16').click()
+  await page.getByTestId('play-toggle').click()
+
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+  await expect(page.getByTestId('step-position')).toHaveText(stepLabel(messageIndex))
+  const bubble = page.locator('.chat-scroll .bubble.is-active p')
+  await expect(bubble).toHaveCount(1)
+  expect(await bubble.textContent()).toBe(messageText)
 })
 
 test('stops at the end of an edit in the edits focus mode', async ({ page }) => {
