@@ -37,6 +37,68 @@ jobs:
           }
           Write-Host "Version $packageVersion is consistent"
 
+      - name: Require updater signing key
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Error "TAURI_SIGNING_PRIVATE_KEY is not configured. Generate a key pair with 'npm run tauri signer generate -- -w <path>' and add the private key to repository secrets."
+            exit 1
+          }
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+            Write-Warning "TAURI_SIGNING_PRIVATE_KEY_PASSWORD is empty. Encrypted updater keys will fail to sign."
+          }
+          Write-Host "Updater signing key is configured"
+
+      - name: Import Windows certificate
+        id: certificate
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERTIFICATE) {
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "args=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Warning "WINDOWS_CERTIFICATE is not configured. Installers will be unsigned."
+            exit 0
+          }
+          if (-not $env:WINDOWS_CERTIFICATE_PASSWORD) {
+            Write-Error "WINDOWS_CERTIFICATE is set, but WINDOWS_CERTIFICATE_PASSWORD is empty."
+            exit 1
+          }
+
+          $pfxPath = Join-Path $env:RUNNER_TEMP "rewind-signing.pfx"
+          $base64 = $env:WINDOWS_CERTIFICATE -replace '\s', ''
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($base64))
+          $securePassword = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $certificates = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePassword
+          Remove-Item $pfxPath -Force
+
+          $certificate = $certificates | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
+          if (-not $certificate) {
+            Write-Error "The imported certificate has no private key."
+            exit 1
+          }
+
+          $configPath = "src-tauri/tauri.signing.conf.json"
+          $config = @{
+            bundle = @{
+              windows = @{
+                certificateThumbprint = $certificate.Thumbprint
+                digestAlgorithm = "sha256"
+                timestampUrl = "http://timestamp.digicert.com"
+              }
+            }
+          } | ConvertTo-Json -Depth 5
+          $config | Set-Content -Path $configPath -Encoding utf8
+
+          "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "args=--config $configPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Imported certificate $($certificate.Thumbprint)"
+
       - name: Install dependencies
         run: npm ci
 
@@ -52,13 +114,75 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Rewind ${{ github.ref_name }}"
-          releaseBody: "Черновой релиз Rewind ${{ github.ref_name }}. Проверьте установщики MSI и NSIS и контрольные суммы перед публикацией."
+          releaseBody: "Черновой релиз Rewind ${{ github.ref_name }}. Проверьте установщики MSI и NSIS, подписи и контрольные суммы перед публикацией. Обновление появится у установленных копий только после публикации этого релиза.${{ steps.certificate.outputs.signed == 'false' && ' Установщики не подписаны: сертификат Authenticode не настроен.' || '' }}"
           releaseDraft: true
           prerelease: false
-          args: --target x86_64-pc-windows-msvc
+          uploadUpdaterJson: true
+          args: --target x86_64-pc-windows-msvc ${{ steps.certificate.outputs.args }}
+
+      - name: Verify release artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $bundleDir = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
+          $installers = Get-ChildItem -Path $bundleDir -Recurse -File | Where-Object { $_.Extension -in ".msi", ".exe" }
+          if (-not $installers) {
+            Write-Error "No MSI or NSIS installers found in $bundleDir"
+            exit 1
+          }
+
+          $signatures = Get-ChildItem -Path $bundleDir -Recurse -File -Filter "*.sig"
+          if (-not $signatures) {
+            Write-Error "No updater signatures found in $bundleDir"
+            exit 1
+          }
+
+          $latestJson = Join-Path (Get-Location) "latest.json"
+          if (-not (Test-Path $latestJson)) {
+            Write-Error "latest.json was not generated"
+            exit 1
+          }
+          $manifest = Get-Content $latestJson -Raw | ConvertFrom-Json
+          $platform = $manifest.platforms.'windows-x86_64'
+          if (-not $platform) {
+            Write-Error "latest.json has no windows-x86_64 platform"
+            exit 1
+          }
+          if (-not $platform.signature) {
+            Write-Error "latest.json has no signature for windows-x86_64"
+            exit 1
+          }
+          Write-Host "latest.json contains windows-x86_64 with a signature"
+
+          $releaseAssets = gh release view "${{ github.ref_name }}" --json assets --jq ".assets[].name"
+          if ($releaseAssets -notcontains "latest.json") {
+            Write-Error "latest.json is not uploaded to the draft release"
+            exit 1
+          }
+          Write-Host "latest.json is uploaded to the draft release"
+
+          if ("${{ steps.certificate.outputs.signed }}" -eq "true") {
+            foreach ($file in $installers) {
+              $signature = Get-AuthenticodeSignature -FilePath $file.FullName
+              if ($signature.Status -ne "Valid") {
+                Write-Error "Invalid Authenticode signature for $($file.Name): $($signature.Status)"
+                exit 1
+              }
+              if (-not $signature.TimeStamperCertificate) {
+                Write-Error "Missing timestamp in the signature for $($file.Name)"
+                exit 1
+              }
+              Write-Host "Signed: $($file.Name) by $($signature.SignerCertificate.Subject)"
+            }
+          } else {
+            Write-Warning "Installers are unsigned: WINDOWS_CERTIFICATE is not configured."
+          }
 
       - name: Generate checksums
         shell: pwsh
@@ -66,7 +190,7 @@ jobs:
           $bundleDir = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
           $files = Get-ChildItem -Path $bundleDir -Recurse -File | Where-Object { $_.Extension -in ".msi", ".exe" }
           if (-not $files) {
-            Write-Error "No MSI or NSIS bundles found in $bundleDir"
+            Write-Error "No MSI or NSIS installers found in $bundleDir"
             exit 1
           }
           $lines = foreach ($file in $files) {

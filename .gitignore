@@ -27,6 +27,10 @@ dist-ssr
 src-tauri/target
 src-tauri/gen
 
+# Release signing and updater artifacts generated locally or in CI
+src-tauri/tauri.signing.conf.json
+latest.json
+
 
 # Playwright
 test-results

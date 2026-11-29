@@ -10,6 +10,7 @@ import {
 import { FileTree } from './components/FileTree'
 import { SessionPicker } from './components/SessionPicker'
 import { TransportBar } from './components/TransportBar'
+import { UpdateBanner } from './components/UpdateBanner'
 import {
   activeStepIndex,
   adjacentStepIndex,
@@ -55,6 +56,7 @@ import {
 } from './core/sessionLoader'
 import { usePlayer } from './hooks/usePlayer'
 import { useFavorites } from './hooks/useFavorites'
+import { useAppUpdate } from './hooks/useAppUpdate'
 import { sessionKey, sessionSourceLabel } from './lib/sessionList'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
 
@@ -88,6 +90,7 @@ function App() {
   const player = usePlayer()
   const { loadSession } = player
   const { favorites, toggleFavorite } = useFavorites()
+  const appUpdate = useAppUpdate()
   const isTauri = isTauriRuntime()
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(isTauri)
@@ -680,6 +683,8 @@ function App() {
           </span>
         ) : null}
       </header>
+
+      <UpdateBanner update={appUpdate} />
 
       <TransportBar
         time={player.time}
