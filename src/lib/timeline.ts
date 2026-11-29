@@ -5,6 +5,30 @@ export interface TimelineCursors {
   retro: number
 }
 
+/** Допуск, на который пошаговая остановка не доходит до границы шага. */
+export const STEP_END_EPSILON_MS = 1
+
+export interface StepTarget {
+  /** Начало шага, который будет проигран. */
+  start: number
+  /** Граница шага, на которой воспроизведение остановится. */
+  end: number
+}
+
+/**
+ * Первый шаг, который ещё не проигран: его конец правее текущего времени
+ * больше чем на допуск. Позиция удержания `end - 1` уже относится
+ * к следующему шагу, поэтому повторное воспроизведение начинает его с начала.
+ */
+export function stepTargetAt(ends: readonly number[], time: number): StepTarget | null {
+  let start = 0
+  for (const end of ends) {
+    if (end - time > STEP_END_EPSILON_MS) return { start, end }
+    start = end
+  }
+  return null
+}
+
 function clamp(value: number, total: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.max(0, Math.min(value, total))

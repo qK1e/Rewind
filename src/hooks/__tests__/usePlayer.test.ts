@@ -100,3 +100,107 @@ describe('usePlayer external timeline', () => {
     expect(player.playing).toBe(false)
   })
 })
+
+async function settle(ms = 150) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+  })
+}
+
+describe('usePlayer step mode', () => {
+  function prepareSteps(ends: number[]) {
+    act(() => {
+      player.setTimeline(ends[ends.length - 1], { current: 0, retro: 0 }, ends)
+      player.toggleStepMode()
+      player.setSpeed(16)
+    })
+  }
+
+  it('toggles only the flag and resets the mode for a new session', () => {
+    loadDemo()
+    expect(player.stepMode).toBe(false)
+
+    act(() => {
+      player.toggleStepMode()
+    })
+    expect(player.stepMode).toBe(true)
+    expect(player.playing).toBe(false)
+
+    act(() => {
+      player.play()
+    })
+    expect(player.playing).toBe(true)
+
+    loadDemo()
+    expect(player.stepMode).toBe(false)
+    expect(player.playing).toBe(false)
+  })
+
+  it('stores external step boundaries together with the timeline', () => {
+    loadDemo()
+    const sessionTotal = player.replay?.totalMs ?? 0
+
+    act(() => {
+      player.setTimeline(1000, { current: 40, retro: 20 }, [500, 1000])
+    })
+    expect(player.totalMs).toBe(1000)
+    expect(player.frontierTime).toBe(40)
+    expect(player.time).toBe(20)
+
+    act(() => {
+      player.setTimeline(null)
+    })
+    expect(player.totalMs).toBe(sessionTotal)
+  })
+
+  it('stops at the end of a step and plays the next one on demand', async () => {
+    loadDemo()
+    prepareSteps([300, 700, 1000])
+
+    act(() => {
+      player.play()
+    })
+    await settle()
+
+    expect(player.playing).toBe(false)
+    expect(player.time).toBe(299)
+
+    act(() => {
+      player.play()
+    })
+    await settle()
+
+    expect(player.playing).toBe(false)
+    expect(player.time).toBe(699)
+
+    act(() => {
+      player.play()
+    })
+    await settle()
+
+    expect(player.playing).toBe(false)
+    expect(player.time).toBe(1000)
+  })
+
+  it('pauses and clears the step target on manual navigation', async () => {
+    loadDemo()
+    prepareSteps([300, 700])
+
+    act(() => {
+      player.play()
+      player.seekStep(0)
+    })
+    expect(player.playing).toBe(false)
+
+    await settle()
+    expect(player.time).toBe(0)
+
+    act(() => {
+      player.play()
+    })
+    await settle()
+
+    expect(player.playing).toBe(false)
+    expect(player.time).toBe(299)
+  })
+})

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { activate, advance, moveCurrent, moveRetro, seekTo, type TimelineCursors } from '../timeline'
+import {
+  activate,
+  advance,
+  moveCurrent,
+  moveRetro,
+  seekTo,
+  stepTargetAt,
+  type TimelineCursors,
+} from '../timeline'
 
 const TOTAL = 1000
 
@@ -49,5 +57,34 @@ describe('timeline cursors', () => {
     })
     expect(moveCurrent(cursors(300, 300), -50, TOTAL)).toEqual({ current: 0, retro: 0 })
     expect(moveRetro(cursors(300, 300), -50, TOTAL)).toEqual({ current: 300, retro: 0 })
+  })
+})
+
+describe('step targets', () => {
+  const ends = [300, 600, TOTAL]
+
+  it('targets the block containing the middle of a step', () => {
+    expect(stepTargetAt(ends, 150)).toEqual({ start: 0, end: 300 })
+    expect(stepTargetAt(ends, 450)).toEqual({ start: 300, end: 600 })
+  })
+
+  it('advances to the next block from the held position end - 1', () => {
+    expect(stepTargetAt(ends, 299)).toEqual({ start: 300, end: 600 })
+    expect(stepTargetAt(ends, 599)).toEqual({ start: 600, end: TOTAL })
+  })
+
+  it('treats an exact boundary as the start of the next block', () => {
+    expect(stepTargetAt(ends, 300)).toEqual({ start: 300, end: 600 })
+    expect(stepTargetAt(ends, 0)).toEqual({ start: 0, end: 300 })
+  })
+
+  it('targets the last block and stops after it', () => {
+    expect(stepTargetAt(ends, 601)).toEqual({ start: 600, end: TOTAL })
+    expect(stepTargetAt(ends, TOTAL)).toBeNull()
+  })
+
+  it('returns null without steps', () => {
+    expect(stepTargetAt([], 0)).toBeNull()
+    expect(stepTargetAt([], 500)).toBeNull()
   })
 })
