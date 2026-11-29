@@ -145,11 +145,29 @@
 }
 
 .session-filter-label {
+  flex: none;
   width: 74px;
   color: var(--text-faint);
   font-size: 11px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.session-project-select {
+  flex: 0 1 360px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 8px;
+  background: #11161f;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.session-project-select:focus {
+  border-color: #388bfd;
+  outline: none;
 }
 
 .session-chip {
@@ -211,17 +229,22 @@
   color: var(--text-faint);
 }
 
-.session-row {
+.session-row-wrap {
   position: absolute;
   left: 0;
   right: 0;
+}
+
+.session-row {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 3px;
   box-sizing: border-box;
   width: 100%;
-  padding: 0 18px;
+  padding: 0 44px 0 18px;
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--border-soft);
@@ -230,6 +253,7 @@
   cursor: pointer;
 }
 
+.session-row-wrap:hover .session-row,
 .session-row:hover,
 .session-row.active {
   background: #131a25;
@@ -237,6 +261,39 @@
 
 .session-row.active {
   box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.session-favorite {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  transform: translateY(-50%);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-faint);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.session-favorite:hover,
+.session-favorite:focus-visible {
+  background: #1a2230;
+  border-color: var(--border);
+  color: var(--text);
+  outline: none;
+}
+
+.session-favorite.active {
+  color: #e3b341;
 }
 
 .session-row-title {
@@ -391,6 +448,42 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-heading-favorite {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text-faint);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.session-heading-favorite:hover,
+.session-heading-favorite:focus-visible {
+  background: #1a2230;
+  border-color: var(--border);
+  color: var(--text);
+  outline: none;
+}
+
+.session-heading-favorite.active {
+  color: #e3b341;
 }
 
 .session-source {

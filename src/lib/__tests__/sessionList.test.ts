@@ -2,15 +2,20 @@ import { describe, expect, it } from 'vitest'
 import type { SessionMeta } from '../../core/model'
 import {
   availableEnvironments,
+  availableProjects,
   availableSources,
   defaultSessionCount,
   environmentCounts,
   environmentKey,
   environmentLabel,
+  favoriteCount,
   filterSessions,
   groupSessions,
   matchesQuery,
   normalizeSessionPath,
+  projectCounts,
+  projectKey,
+  sessionKey,
   sessionSourceLabel,
   sourceCounts,
   subagentSessionCount,
@@ -251,6 +256,160 @@ describe('sessionList', () => {
       windows: 1,
       'wsl:Ubuntu': 2,
       'wsl:Debian': 1,
+    })
+  })
+
+  it('builds project keys from normalized directories and a separate key for none', () => {
+    const paths = [
+      'C:\\work\\app',
+      'C:/work/app',
+      '\\\\?\\C:\\work\\app',
+      'C:\\work\\app\\',
+    ]
+    for (const directory of paths) {
+      const item = session({
+        id: directory,
+        source: 'codex',
+        title: directory,
+        directory,
+      })
+      expect(projectKey(item)).toBe('C:/work/app')
+    }
+
+    const withoutDirectory = session({
+      id: 'no-directory',
+      source: 'opencode',
+      title: 'No directory',
+      directory: undefined,
+    })
+    expect(projectKey(withoutDirectory)).toBe('none')
+  })
+
+  it('filters by project, including sessions without a project', () => {
+    const withoutDirectory = session({
+      id: 'no-directory',
+      source: 'opencode',
+      title: 'No directory',
+      directory: undefined,
+    })
+    const sessions = [...all, withoutDirectory]
+    const base = { query: '', source: 'all', environment: 'all' } as const
+
+    expect(
+      filterSessions(sessions, { ...base, project: 'C:/work/rewind' }),
+    ).toEqual([opencode])
+    expect(filterSessions(sessions, { ...base, project: 'none' })).toEqual([
+      withoutDirectory,
+    ])
+    expect(filterSessions(sessions, { ...base, project: 'all' })).toHaveLength(
+      sessions.length,
+    )
+    expect(filterSessions(sessions, base)).toHaveLength(sessions.length)
+  })
+
+  it('lists projects and counts sessions per project with other filters applied', () => {
+    const withoutDirectory = session({
+      id: 'no-directory',
+      source: 'opencode',
+      title: 'No directory',
+      directory: undefined,
+    })
+    const sessions = [
+      session({ id: 'a1', source: 'opencode', title: 'A', directory: 'C:/b' }),
+      session({ id: 'a2', source: 'opencode', title: 'B', directory: 'C:/a' }),
+      session({ id: 'a3', source: 'codex', title: 'A2', directory: 'C:/a/' }),
+      withoutDirectory,
+    ]
+    const base = { query: '', source: 'all', environment: 'all' } as const
+
+    expect(availableProjects(sessions, base)).toEqual(['C:/a', 'C:/b', 'none'])
+    expect(projectCounts(sessions, base)).toEqual({
+      'C:/b': 1,
+      'C:/a': 2,
+      none: 1,
+    })
+    expect(
+      availableProjects(sessions, { ...base, source: 'codex' }),
+    ).toEqual(['C:/a'])
+    expect(projectCounts(sessions, { ...base, source: 'codex' })).toEqual({
+      'C:/a': 1,
+    })
+  })
+
+  it('counts favorites except when the favorites filter is active', () => {
+    const favorites = new Set([sessionKey(opencode), sessionKey(claude)])
+    const base = { query: '', source: 'all', environment: 'all' } as const
+
+    expect(favoriteCount(all, { ...base, favorites })).toBe(2)
+    expect(
+      favoriteCount(all, { ...base, source: 'opencode', favorites }),
+    ).toBe(1)
+    expect(
+      favoriteCount(all, { ...base, project: 'C:/work/claude', favorites }),
+    ).toBe(1)
+    expect(
+      favoriteCount(all, { ...base, environment: 'windows', favorites }),
+    ).toBe(0)
+    expect(
+      favoriteCount(all, { ...base, favoritesOnly: true, favorites }),
+    ).toBe(2)
+    expect(favoriteCount(all, { ...base, query: 'claude', favorites })).toBe(1)
+  })
+
+  it('combines project, favorites, source, environment and query filters', () => {
+    const favorites = new Set([sessionKey(opencode), sessionKey(claude)])
+    const base = { query: '', source: 'all', environment: 'all' } as const
+
+    expect(
+      filterSessions(all, {
+        ...base,
+        project: 'C:/work/claude',
+        favoritesOnly: true,
+        favorites,
+      }),
+    ).toEqual([claude])
+
+    expect(
+      filterSessions(all, {
+        ...base,
+        project: 'C:/work/rewind',
+        favoritesOnly: true,
+        favorites,
+      }),
+    ).toEqual([opencode])
+
+    expect(
+      filterSessions(all, {
+        ...base,
+        favoritesOnly: true,
+        favorites,
+      }),
+    ).toEqual([opencode, claude])
+
+    expect(
+      filterSessions(all, { ...base, favoritesOnly: true }),
+    ).toHaveLength(0)
+  })
+
+  it('keeps counters aware of project and favorites filters', () => {
+    const favorites = new Set([sessionKey(claude), sessionKey(codexUbuntu)])
+    const base = { query: '', source: 'all', environment: 'all' } as const
+
+    expect(
+      sourceCounts(all, { ...base, project: 'C:/work/claude', favorites }),
+    ).toEqual({ opencode: 0, codex: 0, claude: 1, generic: 0 })
+    expect(
+      environmentCounts(all, {
+        ...base,
+        project: '\\\\wsl.localhost\\Ubuntu\\home\\user\\project',
+        favorites,
+      }),
+    ).toEqual({ 'wsl:Ubuntu': 1 })
+    expect(
+      projectCounts(all, { ...base, favoritesOnly: true, favorites }),
+    ).toEqual({
+      'C:/work/claude': 1,
+      '\\\\wsl.localhost\\Ubuntu\\home\\user\\project': 1,
     })
   })
 })
