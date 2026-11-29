@@ -29,7 +29,10 @@ function baseName(path: string): string {
 }
 
 function buildCodexFileSession(fileName: string, text: string): Session {
-  const records = parseCodexRecords(text)
+  return buildCodexRecordsSession(fileName, parseCodexRecords(text))
+}
+
+export function buildCodexRecordsSession(fileName: string, records: unknown[]): Session {
   const session = buildCodexSession(records, baseName(fileName))
   const origin = codexOriginFromPath(fileName)
   if (origin) session.origin = origin
@@ -39,11 +42,27 @@ function buildCodexFileSession(fileName: string, text: string): Session {
 }
 
 function buildClaudeFileSession(fileName: string, text: string): Session {
-  const records = parseClaudeRecords(text)
+  return buildClaudeRecordsSession(fileName, parseClaudeRecords(text))
+}
+
+export function buildClaudeRecordsSession(fileName: string, records: unknown[]): Session {
   const session = buildClaudeSession(records, baseName(fileName))
   const deltas = buildClaudeDeltas(session, records)
   if (deltas.length > 0) session.fsDeltas = deltas
   return session
+}
+
+export function buildCodexSessions(
+  rootFileName: string,
+  rootRecords: unknown[],
+  children: Array<{ fileName: string; records: unknown[] }>,
+): Session {
+  const root = buildCodexRecordsSession(rootFileName, rootRecords)
+  if (children.length === 0) return mergeCodexSessions(root, [])
+  const childSessions = children.map((child) =>
+    buildCodexRecordsSession(child.fileName, child.records),
+  )
+  return mergeCodexSessions(root, childSessions)
 }
 
 function buildCodexSessionFromText(

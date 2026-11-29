@@ -1,4 +1,5 @@
 import type { PointerEvent } from 'react'
+import type { LiveStatus } from '../core/live/liveController'
 import { formatTime } from '../lib/format'
 
 export interface StepPosition {
@@ -29,9 +30,24 @@ interface TransportBarProps {
   onSpeed: (value: number) => void
   onPrevStep: () => void
   onNextStep: () => void
+  liveAvailable: boolean
+  liveActive: boolean
+  liveStatus: LiveStatus
+  liveMessage?: string | null
+  newSteps: number
+  onToggleLive: () => void
+  onSeekToNew: () => void
 }
 
 const SPEEDS = [0.5, 1, 2, 4, 8, 16]
+
+const LIVE_LABELS: Record<LiveStatus, string> = {
+  off: '',
+  connecting: 'подключение…',
+  live: 'слежение',
+  idle: 'нет изменений',
+  error: 'ошибка',
+}
 
 function stepLabel(position: StepPosition | null): string {
   return position ? `${position.current}/${position.total}` : '–/–'
@@ -60,6 +76,13 @@ export function TransportBar({
   onSpeed,
   onPrevStep,
   onNextStep,
+  liveAvailable,
+  liveActive,
+  liveStatus,
+  liveMessage,
+  newSteps,
+  onToggleLive,
+  onSeekToNew,
 }: TransportBarProps) {
   const total = Math.max(1, totalMs)
   const current = Math.min(frontierTime, totalMs)
@@ -205,6 +228,47 @@ export function TransportBar({
       >
         Пошагово
       </button>
+
+      <div className="live-controls" role="group" aria-label="Живое слежение">
+        <button
+          type="button"
+          className={`live-toggle${liveActive ? ' is-active' : ''}`}
+          onClick={onToggleLive}
+          aria-pressed={liveActive}
+          disabled={!liveAvailable}
+          title={
+            liveAvailable
+              ? liveActive
+                ? 'Выключить слежение за источником'
+                : 'Следить за новыми шагами сессии'
+              : 'Источник не поддерживает живое слежение'
+          }
+          data-testid="live-toggle"
+        >
+          <span className={`live-dot live-${liveStatus}`} aria-hidden="true" />
+          Live
+        </button>
+        {liveStatus !== 'off' ? (
+          <span
+            className={`live-status live-${liveStatus}`}
+            data-testid="live-status"
+            title={liveMessage ?? undefined}
+          >
+            {LIVE_LABELS[liveStatus]}
+          </span>
+        ) : null}
+        {newSteps > 0 ? (
+          <button
+            type="button"
+            className="live-new-steps"
+            onClick={onSeekToNew}
+            data-testid="live-new-steps"
+            title="Перейти к новым шагам"
+          >
+            +{newSteps}
+          </button>
+        ) : null}
+      </div>
 
       <div className="speeds">
         {SPEEDS.map((value) => (

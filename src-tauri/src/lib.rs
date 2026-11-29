@@ -26,6 +26,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             opencode::opencode_list_sessions,
             opencode::opencode_load_session,
+            opencode::opencode_session_version,
+            opencode::opencode_load_session_since,
+            opencode::session_live_probe,
+            opencode::session_live_read_tail,
             opencode::load_text_session,
             codex::codex_list_sessions,
             snapshot::opencode_snapshot_delta,

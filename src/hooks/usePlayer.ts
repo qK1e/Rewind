@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Replay } from '../core/engine/replay'
+import type { LiveUpdate } from '../core/live/types'
 import type { Session } from '../core/model'
 import type { PreparedSession } from '../core/pipeline/protocol'
 import {
@@ -43,18 +44,40 @@ export function usePlayer() {
   const [timelineMs, setTimelineMs] = useState<number | null>(null)
   // Пошаговый режим: воспроизведение останавливается в конце каждого шага.
   const [stepMode, setStepMode] = useState(false)
+  // Сколько шагов пришло live-обновлением вне активной позиции.
+  const [newSteps, setNewSteps] = useState(0)
 
   const cursorsRef = useRef<TimelineCursors>({ current: 0, retro: 0 })
   const speedRef = useRef(1)
   const replayRef = useRef<Replay | null>(null)
   const totalRef = useRef(0)
   const stepModeRef = useRef(false)
+  const playingRef = useRef(false)
+  const liveModeRef = useRef(false)
+  const timelineMsRef = useRef<number | null>(null)
+  const newStartRef = useRef<number | null>(null)
   // Границы шагов текущей шкалы: обычного таймлайна или внешнего (правки).
   const stepEndsRef = useRef<readonly number[]>([])
   // Граница шага, на которой должен остановиться текущий запуск.
   const stepTargetRef = useRef<number | null>(null)
 
   const totalMs = timelineMs ?? replay?.totalMs ?? 0
+
+  /** Включает режим живого слежения: конец таймлайна не останавливает playback. */
+  const setLiveMode = useCallback((active: boolean) => {
+    liveModeRef.current = active
+    if (!active && playingRef.current && cursorsRef.current.retro >= totalRef.current) {
+      setPlaying(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    playingRef.current = playing
+  }, [playing])
+
+  useEffect(() => {
+    timelineMsRef.current = timelineMs
+  }, [timelineMs])
 
   const applyCursors = useCallback((next: TimelineCursors) => {
     cursorsRef.current = next
@@ -69,14 +92,83 @@ export function usePlayer() {
     stepModeRef.current = false
     stepTargetRef.current = null
     stepEndsRef.current = sessionStepEnds(prepared.replay)
+    timelineMsRef.current = null
+    newStartRef.current = null
     setTimelineMs(null)
     setSession(prepared.session)
     setReplay(prepared.replay)
     setStepMode(false)
     setTime(0)
     setFrontierTime(0)
+    setNewSteps(0)
     setPlaying(prepared.replay.totalMs > 0)
   }, [])
+
+  /**
+   * Применяет live-обновление без перезагрузки: сохраняет курсоры, скорость и
+   * выбранный файл (последний живёт в App). В конце таймлайна воспроизведение
+   * продолжается, иначе активная позиция остаётся на месте.
+   */
+  const applyLiveUpdate = useCallback(
+    (update: LiveUpdate) => {
+      const previousReplay = replayRef.current
+      const previousCount = previousReplay?.steps.length ?? 0
+      const oldTotal = previousReplay?.totalMs ?? 0
+      const atEnd =
+        cursorsRef.current.current >= oldTotal && cursorsRef.current.retro >= oldTotal
+      const nextReplay: Replay = {
+        session: update.session,
+        steps: update.steps,
+        snapshots: update.snapshots,
+        totalMs: update.totalMs,
+        finalFiles: update.finalFiles,
+      }
+
+      replayRef.current = nextReplay
+      setSession(update.session)
+      setReplay(nextReplay)
+
+      if (timelineMsRef.current === null) {
+        totalRef.current = update.totalMs
+        stepEndsRef.current = sessionStepEnds(nextReplay)
+      }
+
+      const continues = playingRef.current && atEnd
+      if (continues) {
+        const boundary = Math.min(oldTotal, totalRef.current)
+        applyCursors({ current: boundary, retro: boundary })
+        newStartRef.current = null
+        setNewSteps(0)
+      } else {
+        applyCursors(clampCursors(cursorsRef.current, totalRef.current))
+        const added = Math.max(0, update.steps.length - previousCount)
+        if (added > 0) {
+          if (newStartRef.current === null) {
+            newStartRef.current = update.steps[previousCount]?.startMs ?? update.totalMs
+          }
+          setNewSteps((count) => count + added)
+        }
+      }
+    },
+    [applyCursors],
+  )
+
+  /** Переход к первому шагу, пришедшему после активной позиции. */
+  const seekToNew = useCallback(() => {
+    const start = newStartRef.current
+    if (start === null) return
+    const total = totalRef.current
+    if (timelineMsRef.current === null) {
+      // Показываем все новые блоки, а активным делаем первый из них.
+      applyCursors({ current: total, retro: Math.min(start, total) })
+    } else {
+      applyCursors({ current: total, retro: total })
+    }
+    stepTargetRef.current = null
+    setPlaying(false)
+    newStartRef.current = null
+    setNewSteps(0)
+  }, [applyCursors])
 
   /** Пошаговое воспроизведение прерывается ручной навигацией. */
   const stopStepTarget = useCallback(() => {
@@ -96,6 +188,7 @@ export function usePlayer() {
       const sessionEnds = sessionStepEnds(replayRef.current)
       totalRef.current = total
       stepEndsRef.current = value === null ? sessionEnds : (stepEnds ?? sessionEnds)
+      timelineMsRef.current = value
       setTimelineMs(value)
       applyCursors(clampCursors(cursors ?? cursorsRef.current, total))
       stopStepTarget()
@@ -227,6 +320,9 @@ export function usePlayer() {
 
       if (next >= total) {
         applyCursors({ current: total, retro: total })
+        // В live-режиме конец — это ожидание: не останавливаем playback и не
+        // крутим кадры вхолостую. Новый replay перезапустит этот эффект.
+        if (liveModeRef.current) return
         setPlaying(false)
         return
       }
@@ -248,7 +344,11 @@ export function usePlayer() {
     playing,
     speed,
     stepMode,
+    newSteps,
     loadSession,
+    applyLiveUpdate,
+    seekToNew,
+    setLiveMode,
     setTimeline,
     play,
     pause,

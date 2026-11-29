@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createDemoSession } from '../../core/demo/demoSession'
 import { buildReplay } from '../../core/engine/replay'
+import { toLiveUpdate } from '../../core/live/replayBuilder'
+import type { Session } from '../../core/model'
 import { usePlayer } from '../usePlayer'
 
 type Player = ReturnType<typeof usePlayer>
@@ -106,6 +108,169 @@ async function settle(ms = 150) {
     await new Promise((resolve) => setTimeout(resolve, ms))
   })
 }
+
+describe('usePlayer live updates', () => {
+  function appendEvent(session: Session): Session {
+    return {
+      ...session,
+      events: [
+        ...session.events,
+        {
+          kind: 'assistant_message',
+          id: 'live-added',
+          ts: (session.events.at(-1)?.ts ?? 0) + 1,
+          text: 'new live step',
+        },
+      ],
+    }
+  }
+
+  it('keeps the active position while paused and exposes the new step counter', () => {
+    loadDemo()
+    const base = player.session as Session
+    const oldTotal = player.replay?.totalMs ?? 0
+    act(() => {
+      player.seek(200)
+      player.seekRetro(0)
+    })
+
+    const next = appendEvent(base)
+    const update = toLiveUpdate(buildReplay(next), base.events.length, 1)
+    act(() => {
+      player.applyLiveUpdate(update)
+    })
+
+    expect(player.newSteps).toBe(1)
+    expect(player.frontierTime).toBe(200)
+    expect(player.time).toBe(0)
+    expect(player.totalMs).toBeGreaterThan(oldTotal)
+
+    act(() => {
+      player.seekToNew()
+    })
+    expect(player.newSteps).toBe(0)
+    expect(player.frontierTime).toBe(update.totalMs)
+    expect(player.time).toBe(update.steps[base.events.length].startMs)
+  })
+
+  it('continues playback when both cursors are at the end', () => {
+    const base = createDemoSession()
+    act(() => {
+      player.loadSession({ session: base, replay: buildReplay(base) })
+    })
+    expect(player.playing).toBe(true)
+    const oldTotal = player.replay?.totalMs ?? 0
+    act(() => {
+      player.seek(oldTotal)
+    })
+    expect(player.frontierTime).toBe(oldTotal)
+
+    const update = toLiveUpdate(buildReplay(appendEvent(base)), base.events.length, 1)
+    act(() => {
+      player.applyLiveUpdate(update)
+    })
+
+    expect(player.playing).toBe(true)
+    expect(player.newSteps).toBe(0)
+    expect(player.frontierTime).toBeLessThanOrEqual(oldTotal + 1)
+  })
+
+  it('does not autoplay when new steps arrive while paused at the end', () => {
+    loadDemo()
+    const base = player.session as Session
+    const oldTotal = player.replay?.totalMs ?? 0
+    act(() => {
+      player.seek(oldTotal)
+      player.pause()
+    })
+
+    const update = toLiveUpdate(buildReplay(appendEvent(base)), base.events.length, 1)
+    act(() => {
+      player.applyLiveUpdate(update)
+    })
+
+    expect(player.playing).toBe(false)
+    expect(player.newSteps).toBe(1)
+  })
+
+  it('resets the counter on a new session', () => {
+    loadDemo()
+    const base = player.session as Session
+    const update = toLiveUpdate(buildReplay(appendEvent(base)), base.events.length, 1)
+    act(() => {
+      player.applyLiveUpdate(update)
+    })
+    expect(player.newSteps).toBe(1)
+
+    loadDemo()
+    expect(player.newSteps).toBe(0)
+  })
+})
+
+describe('usePlayer live end behaviour', () => {
+  function tinySession(text = 'hello'): Session {
+    return {
+      version: 1,
+      id: 'live-end',
+      source: 'generic',
+      title: 'live-end',
+      events: [{ kind: 'user_message', id: 'first', ts: 1, text }],
+    }
+  }
+
+  function load(session: Session) {
+    act(() => {
+      player.loadSession({ session, replay: buildReplay(session) })
+      player.setSpeed(16)
+    })
+  }
+
+  it('stops at the end without live mode', async () => {
+    load(tinySession())
+    await settle(100)
+    expect(player.playing).toBe(false)
+    expect(player.time).toBe(player.replay?.totalMs)
+  })
+
+  it('keeps playing at the end in live mode and resumes with new steps', async () => {
+    const base = tinySession()
+    load(base)
+    act(() => {
+      player.setLiveMode(true)
+    })
+    await settle(100)
+
+    expect(player.playing).toBe(true)
+    const oldTotal = player.replay?.totalMs ?? 0
+    expect(player.time).toBe(oldTotal)
+
+    const next: Session = {
+      ...base,
+      events: [...base.events, { kind: 'assistant_message', id: 'second', ts: 2, text: 'next' }],
+    }
+    act(() => {
+      player.applyLiveUpdate(toLiveUpdate(buildReplay(next), base.events.length, 1))
+    })
+    await settle(150)
+
+    expect(player.playing).toBe(true)
+    expect(player.time).toBeGreaterThan(oldTotal)
+  })
+
+  it('stops waiting at the end when live mode is disabled', async () => {
+    load(tinySession())
+    act(() => {
+      player.setLiveMode(true)
+    })
+    await settle(100)
+    expect(player.playing).toBe(true)
+
+    act(() => {
+      player.setLiveMode(false)
+    })
+    expect(player.playing).toBe(false)
+  })
+})
 
 describe('usePlayer step mode', () => {
   function prepareSteps(ends: number[]) {

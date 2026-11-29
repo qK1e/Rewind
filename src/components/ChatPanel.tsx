@@ -33,6 +33,10 @@ interface ChatPanelProps {
   emptyHint?: string
   onStepSelect: (index: number) => void
   stepJumpToken: number
+  /** Меняется при открытии другой сессии: тогда следование начинается с низа. */
+  resetToken?: number
+  newSteps?: number
+  onSeekToNew?: () => void
 }
 
 interface PendingMeasurement {
@@ -50,6 +54,9 @@ export function ChatPanel({
   emptyHint = 'Нажмите Play, чтобы начать.',
   onStepSelect,
   stepJumpToken,
+  resetToken,
+  newSteps = 0,
+  onSeekToNew,
 }: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
@@ -80,11 +87,12 @@ export function ChatPanel({
 
   // Новая сессия или другой набор блоков начинает следование от нижней границы.
   // Смена активного шага не должна включать автоследование: иначе клик по
-  // старому блоку возвращает панель к концу списка.
+  // старому блоку возвращает панель к концу списка. Live-обновления меняют
+  // `rows`, но не сбрасывают следование, чтобы не выдёргивать прокрутку.
   useLayoutEffect(() => {
     stickRef.current = true
     outputStickRef.current = true
-  }, [rows])
+  }, [resetToken])
 
   const handleScroll = useCallback(() => {
     const scroll = scrollRef.current
@@ -261,7 +269,19 @@ export function ChatPanel({
   if (count <= 0) {
     return (
       <div className="chat-panel">
-        <div className="panel-title">Диалог</div>
+        <div className="panel-title">
+          <span>Диалог</span>
+          {newSteps > 0 && onSeekToNew ? (
+            <button
+              type="button"
+              className="chat-new-steps"
+              onClick={onSeekToNew}
+              data-testid="chat-new-steps"
+            >
+              +{newSteps} шагов
+            </button>
+          ) : null}
+        </div>
         <p className="empty-hint">{emptyHint}</p>
       </div>
     )
@@ -303,7 +323,19 @@ export function ChatPanel({
 
   return (
     <div className="chat-panel">
-      <div className="panel-title">Диалог</div>
+      <div className="panel-title">
+        <span>Диалог</span>
+        {newSteps > 0 && onSeekToNew ? (
+          <button
+            type="button"
+            className="chat-new-steps"
+            onClick={onSeekToNew}
+            data-testid="chat-new-steps"
+          >
+            +{newSteps} шагов
+          </button>
+        ) : null}
+      </div>
       <div className="chat-scroll" ref={scrollRef} onScroll={handleScroll} data-testid="chat-scroll">
         {range ? (
           <>

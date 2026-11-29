@@ -1222,6 +1222,131 @@
   cursor: default;
 }
 
+.live-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.live-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.live-toggle:hover:not(:disabled):not(.is-active) {
+  color: var(--text);
+  border-color: var(--text-faint);
+}
+
+.live-toggle.is-active {
+  border-color: #2ea043;
+  color: #3fb950;
+  background: rgba(46, 160, 67, 0.12);
+}
+
+.live-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.live-dot.live-live {
+  background: #3fb950;
+  box-shadow: 0 0 6px rgba(63, 185, 80, 0.8);
+}
+
+.live-dot.live-connecting {
+  background: #d29922;
+  animation: live-pulse 1s ease-in-out infinite;
+}
+
+.live-dot.live-idle {
+  background: #8b949e;
+}
+
+.live-dot.live-error {
+  background: #f85149;
+}
+
+.live-status {
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.live-status.live-live {
+  color: #3fb950;
+}
+
+.live-status.live-idle {
+  color: #8b949e;
+}
+
+.live-status.live-error {
+  color: #f85149;
+}
+
+.live-new-steps {
+  border: 1px solid #2ea043;
+  border-radius: 5px;
+  background: rgba(46, 160, 67, 0.12);
+  color: #3fb950;
+  font-family: inherit;
+  font-size: 11px;
+  padding: 3px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-new-steps:hover {
+  background: rgba(46, 160, 67, 0.22);
+}
+
+.chat-new-steps {
+  margin-left: auto;
+  border: 1px solid #2ea043;
+  border-radius: 5px;
+  background: rgba(46, 160, 67, 0.12);
+  color: #3fb950;
+  font-family: inherit;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0;
+  padding: 2px 7px;
+}
+
+.live-error-banner {
+  padding: 8px 14px;
+  background: rgba(248, 81, 73, 0.12);
+  border-bottom: 1px solid rgba(248, 81, 73, 0.35);
+  color: #ffb4ae;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .code-scroll {
   flex: 1;
   min-height: 0;
