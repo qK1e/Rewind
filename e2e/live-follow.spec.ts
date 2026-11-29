@@ -317,6 +317,38 @@ test('follows changes in an opencode session', async ({ page }) => {
   await expect(page.locator('.bubble.user').last()).toContainText('opencode live answer')
 })
 
+test('keeps playing at the live end and plays appended steps automatically', async ({
+  page,
+}) => {
+  await installLiveMock(page)
+  await openLiveSession(page)
+  await enableLive(page)
+
+  const scrubber = page.getByTestId('scrubber')
+  const total = await scrubber.evaluate((element) => Number((element as HTMLInputElement).max))
+  await seek(page, Math.max(0, total - 40))
+  await page.getByTestId('speed-16').click()
+  await page.getByTestId('play-toggle').click()
+
+  const toggle = page.getByTestId('play-toggle')
+  await expect(toggle).toContainText('❚❚')
+  await page.waitForTimeout(600)
+  await expect(toggle).toContainText('❚❚')
+
+  await page.evaluate(
+    (record) => (window as unknown as { __appendLive: (value: unknown) => void }).__appendLive(record),
+    assistantRecord('autoplayed answer'),
+  )
+
+  await expect(page.getByTestId('live-new-steps')).toHaveCount(0, {
+    timeout: 15_000,
+  })
+  await expect(page.locator('.bubble.assistant').last()).toContainText('autoplayed answer', {
+    timeout: 15_000,
+  })
+  await expect(toggle).toContainText('❚❚')
+})
+
 test('stops following and keeps the session when the source is truncated', async ({
   page,
 }) => {

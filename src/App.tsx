@@ -127,6 +127,13 @@ function App() {
     applyLiveUpdateRef.current = player.applyLiveUpdate
   }, [player.applyLiveUpdate])
 
+  const liveFollows = liveStatus !== 'off' && !liveStopped
+  const setLiveMode = player.setLiveMode
+  // В live-режиме плеер не останавливается на конце, а ждёт новые шаги.
+  useEffect(() => {
+    setLiveMode(liveFollows)
+  }, [liveFollows, setLiveMode])
+
   const stopLive = useCallback(() => {
     liveTokenRef.current = null
     const current = liveSessionRef.current

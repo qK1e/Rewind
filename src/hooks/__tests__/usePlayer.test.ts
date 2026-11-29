@@ -207,6 +207,71 @@ describe('usePlayer live updates', () => {
   })
 })
 
+describe('usePlayer live end behaviour', () => {
+  function tinySession(text = 'hello'): Session {
+    return {
+      version: 1,
+      id: 'live-end',
+      source: 'generic',
+      title: 'live-end',
+      events: [{ kind: 'user_message', id: 'first', ts: 1, text }],
+    }
+  }
+
+  function load(session: Session) {
+    act(() => {
+      player.loadSession({ session, replay: buildReplay(session) })
+      player.setSpeed(16)
+    })
+  }
+
+  it('stops at the end without live mode', async () => {
+    load(tinySession())
+    await settle(100)
+    expect(player.playing).toBe(false)
+    expect(player.time).toBe(player.replay?.totalMs)
+  })
+
+  it('keeps playing at the end in live mode and resumes with new steps', async () => {
+    const base = tinySession()
+    load(base)
+    act(() => {
+      player.setLiveMode(true)
+    })
+    await settle(100)
+
+    expect(player.playing).toBe(true)
+    const oldTotal = player.replay?.totalMs ?? 0
+    expect(player.time).toBe(oldTotal)
+
+    const next: Session = {
+      ...base,
+      events: [...base.events, { kind: 'assistant_message', id: 'second', ts: 2, text: 'next' }],
+    }
+    act(() => {
+      player.applyLiveUpdate(toLiveUpdate(buildReplay(next), base.events.length, 1))
+    })
+    await settle(150)
+
+    expect(player.playing).toBe(true)
+    expect(player.time).toBeGreaterThan(oldTotal)
+  })
+
+  it('stops waiting at the end when live mode is disabled', async () => {
+    load(tinySession())
+    act(() => {
+      player.setLiveMode(true)
+    })
+    await settle(100)
+    expect(player.playing).toBe(true)
+
+    act(() => {
+      player.setLiveMode(false)
+    })
+    expect(player.playing).toBe(false)
+  })
+})
+
 describe('usePlayer step mode', () => {
   function prepareSteps(ends: number[]) {
     act(() => {

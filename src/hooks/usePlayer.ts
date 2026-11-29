@@ -53,6 +53,7 @@ export function usePlayer() {
   const totalRef = useRef(0)
   const stepModeRef = useRef(false)
   const playingRef = useRef(false)
+  const liveModeRef = useRef(false)
   const timelineMsRef = useRef<number | null>(null)
   const newStartRef = useRef<number | null>(null)
   // Границы шагов текущей шкалы: обычного таймлайна или внешнего (правки).
@@ -61,6 +62,14 @@ export function usePlayer() {
   const stepTargetRef = useRef<number | null>(null)
 
   const totalMs = timelineMs ?? replay?.totalMs ?? 0
+
+  /** Включает режим живого слежения: конец таймлайна не останавливает playback. */
+  const setLiveMode = useCallback((active: boolean) => {
+    liveModeRef.current = active
+    if (!active && playingRef.current && cursorsRef.current.retro >= totalRef.current) {
+      setPlaying(false)
+    }
+  }, [])
 
   useEffect(() => {
     playingRef.current = playing
@@ -311,6 +320,9 @@ export function usePlayer() {
 
       if (next >= total) {
         applyCursors({ current: total, retro: total })
+        // В live-режиме конец — это ожидание: не останавливаем playback и не
+        // крутим кадры вхолостую. Новый replay перезапустит этот эффект.
+        if (liveModeRef.current) return
         setPlaying(false)
         return
       }
@@ -336,6 +348,7 @@ export function usePlayer() {
     loadSession,
     applyLiveUpdate,
     seekToNew,
+    setLiveMode,
     setTimeline,
     play,
     pause,
