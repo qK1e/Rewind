@@ -18,6 +18,10 @@ import {
 } from './model'
 import { codexOriginFromPath, prepareSession } from './pipeline/prepareSession'
 import type { PrepareRequest, TextSource } from './pipeline/protocol'
+import { OpencodeLiveSource } from './live/opencodeSource'
+import { CodexLiveSource, TextFileLiveSource } from './live/textSource'
+import { tauriLiveTransport, type LiveTransport } from './live/transport'
+import type { LiveSessionSource, LiveSourceDescriptor } from './live/types'
 import { normalizeSessionPath, sessionKey } from '../lib/sessionList'
 
 interface OpencodeSessionSummary {
@@ -216,7 +220,7 @@ function codexThreadId(text: string): string | undefined {
   return undefined
 }
 
-function collectDescendants(
+export function collectDescendants(
   parentThreadId: string,
   sessions: SessionListItem[],
 ): SessionListItem[] {
@@ -349,3 +353,29 @@ export function createBigDemoRequest(): PrepareRequest {
 }
 
 export { parseGenericSession, parseSessionText } from './adapters/generic'
+
+/**
+ * Выбирает live-источник по открытой сессии. `null` означает, что источник
+ * не поддерживает инкрементальное чтение (generic JSON).
+ */
+export function createLiveSource(
+  descriptor: LiveSourceDescriptor | null,
+  sessions: SessionListItem[] = [],
+  transport: LiveTransport = tauriLiveTransport,
+): LiveSessionSource | null {
+  if (!descriptor) return null
+  if (descriptor.source === 'opencode') {
+    return new OpencodeLiveSource(descriptor.id, transport)
+  }
+  if (descriptor.source === 'claude') {
+    return new TextFileLiveSource(descriptor.id, transport)
+  }
+  const descendants = descriptor.threadId
+    ? collectDescendants(descriptor.threadId, sessions)
+    : []
+  return new CodexLiveSource(
+    descriptor.id,
+    descendants.map((session) => session.id),
+    transport,
+  )
+}

@@ -1,7 +1,10 @@
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Serialize)]
@@ -59,6 +62,64 @@ pub struct RawSession {
     locations: Vec<LocationSwitch>,
 }
 
+/// Версия текстового файла источника: размер и время изменения.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct FileVersion {
+    size: u64,
+    mtime_ms: f64,
+}
+
+/// Завершённый кусок текста от байтового offset. Неполная строка остаётся в файле.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TailChunk {
+    text: String,
+    offset: u64,
+    eof: bool,
+}
+
+/// Отпечаток сессии opencode для дешёвого обнаружения изменений.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct OpencodeSessionVersion {
+    schema: String,
+    time_updated: i64,
+    message_count: i64,
+    part_count: i64,
+    total_length: i64,
+    max_updated: i64,
+}
+
+/// Курсор, с которого клиент просит изменения. Совпадает с `OpencodeSessionVersion`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionCursor {
+    #[serde(default)]
+    schema: String,
+    #[serde(default)]
+    time_updated: i64,
+    #[serde(default)]
+    message_count: i64,
+    #[serde(default)]
+    part_count: i64,
+    #[serde(default)]
+    max_updated: i64,
+}
+
+/// Изменённые строки сессии opencode либо полная сессия при перечитывании.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDelta {
+    schema: String,
+    full: bool,
+    session: SessionDetail,
+    messages: Vec<MessageRow>,
+    parts: Vec<PartRow>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    locations: Vec<LocationSwitch>,
+}
+
 const LEGACY_LIST_SQL: &str = "select id, title, directory, time_created, time_updated \
      from session order by time_updated desc";
 
@@ -105,8 +166,14 @@ fn database_path() -> Result<PathBuf, String> {
 
 fn connect() -> Result<Connection, String> {
     let path = database_path()?;
-    Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|error| format!("failed to open {}: {error}", path.display()))
+    let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("failed to open {}: {error}", path.display()))?;
+    // Сессия может писаться прямо сейчас: ждём освобождения блокировки вместо
+    // мгновенной ошибки. Read-only режим не даёт нам испортить базу.
+    connection
+        .busy_timeout(Duration::from_millis(5_000))
+        .map_err(|error| format!("failed to set busy_timeout: {error}"))?;
+    Ok(connection)
 }
 
 fn parse_json(text: String) -> Value {
@@ -408,6 +475,278 @@ pub fn load_text_session(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|error| format!("failed to read {path}: {error}"))
 }
 
+fn file_version(path: &str) -> Result<FileVersion, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("source-unavailable: failed to stat {path}: {error}"))?;
+    if !metadata.is_file() {
+        return Err(format!("source-unavailable: {path} is not a file"));
+    }
+    let mtime_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as f64)
+        .unwrap_or(0.0);
+    Ok(FileVersion {
+        size: metadata.len(),
+        mtime_ms,
+    })
+}
+
+/// Дешёвая проверка версии текстового источника без чтения содержимого.
+#[tauri::command]
+pub fn session_live_probe(path: String) -> Result<FileVersion, String> {
+    file_version(&path)
+}
+
+/// Читает от `offset` до EOF, но возвращает только завершённые строки.
+/// Последняя неполная строка остаётся в файле и не сдвигает offset.
+#[tauri::command]
+pub fn session_live_read_tail(path: String, offset: u64) -> Result<TailChunk, String> {
+    let mut file = File::open(&path)
+        .map_err(|error| format!("source-unavailable: failed to open {path}: {error}"))?;
+    let size = file
+        .metadata()
+        .map_err(|error| format!("source-unavailable: failed to stat {path}: {error}"))?
+        .len();
+    if offset > size {
+        return Err(format!(
+            "source-rewritten: {path} shrank from {offset} to {size} bytes"
+        ));
+    }
+
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|error| format!("read-failed: failed to seek {path}: {error}"))?;
+    let mut buffer = Vec::new();
+    file.read_to_end(&mut buffer)
+        .map_err(|error| format!("read-failed: failed to read {path}: {error}"))?;
+
+    let complete_len = match buffer.iter().rposition(|byte| *byte == b'\n') {
+        Some(index) => index + 1,
+        None => 0,
+    };
+    let text = String::from_utf8(buffer[..complete_len].to_vec())
+        .map_err(|error| format!("parse-failed: {path} contains invalid UTF-8: {error}"))?;
+
+    Ok(TailChunk {
+        text,
+        offset: offset + complete_len as u64,
+        eof: true,
+    })
+}
+
+fn legacy_session_version(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Option<OpencodeSessionVersion>, String> {
+    let Some(detail) = load_session_detail(connection, session_id, "session")? else {
+        return Ok(None);
+    };
+
+    let (message_count, message_length, message_updated): (i64, i64, i64) = connection
+        .query_row(
+            "select count(*), coalesce(sum(length(data)), 0), coalesce(max(time_created), 0) \
+             from message where session_id = ?1",
+            [session_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(db_error)?;
+    let (part_count, part_length, part_updated): (i64, i64, i64) = connection
+        .query_row(
+            "select count(*), coalesce(sum(length(data)), 0), coalesce(max(time_created), 0) \
+             from part where session_id = ?1",
+            [session_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(db_error)?;
+
+    Ok(Some(OpencodeSessionVersion {
+        schema: "v1".to_string(),
+        time_updated: detail.time_updated,
+        message_count,
+        part_count,
+        total_length: message_length + part_length,
+        max_updated: detail.time_updated.max(message_updated).max(part_updated),
+    }))
+}
+
+fn v2_session_version(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Option<OpencodeSessionVersion>, String> {
+    let Some(detail) = load_session_detail(connection, session_id, "session_v2")? else {
+        return Ok(None);
+    };
+
+    let (message_count, message_length, message_updated): (i64, i64, i64) = connection
+        .query_row(
+            "select count(*), coalesce(sum(length(data)), 0), coalesce(max(time_updated), 0) \
+             from session_message where session_id = ?1",
+            [session_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(db_error)?;
+    let (part_count, part_length, part_updated): (i64, i64, i64) = connection
+        .query_row(
+            "select count(*), coalesce(sum(length(data)), 0), coalesce(max(time_updated), 0) \
+             from session_part where session_id = ?1",
+            [session_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(db_error)?;
+
+    Ok(Some(OpencodeSessionVersion {
+        schema: "v2".to_string(),
+        time_updated: detail.time_updated,
+        message_count,
+        part_count,
+        total_length: message_length + part_length,
+        max_updated: detail
+            .time_updated
+            .max(message_updated)
+            .max(part_updated),
+    }))
+}
+
+#[tauri::command]
+pub fn opencode_session_version(session_id: String) -> Result<OpencodeSessionVersion, String> {
+    let connection = connect()?;
+    if has_v2_schema(&connection)? {
+        if let Some(version) = v2_session_version(&connection, &session_id)? {
+            return Ok(version);
+        }
+    }
+    legacy_session_version(&connection, &session_id)?
+        .ok_or_else(|| format!("source-unavailable: session {session_id} not found"))
+}
+
+fn raw_to_delta(raw: RawSession, full: bool) -> SessionDelta {
+    SessionDelta {
+        schema: raw.schema,
+        full,
+        session: raw.session,
+        messages: raw.messages,
+        parts: raw.parts,
+        locations: raw.locations,
+    }
+}
+
+fn load_v2_message_rows(
+    connection: &Connection,
+    session_id: &str,
+    cursor: i64,
+) -> Result<Vec<MessageRow>, String> {
+    let mut statement = connection
+        .prepare(
+            "select id, type, time_created, data from session_message \
+             where session_id = ?1 and type in ('user', 'assistant') and time_updated > ?2 \
+             order by time_created asc, seq asc",
+        )
+        .map_err(db_error)?;
+
+    let rows = statement
+        .query_map(rusqlite::params![session_id, cursor], |row| {
+            let data: String = row.get(3)?;
+            Ok(MessageRow {
+                id: row.get(0)?,
+                message_type: Some(row.get(1)?),
+                time_created: row.get(2)?,
+                data: parse_json(data),
+            })
+        })
+        .map_err(db_error)?;
+
+    let mut messages = Vec::new();
+    for row in rows {
+        messages.push(row.map_err(db_error)?);
+    }
+    Ok(messages)
+}
+
+fn load_v2_part_rows(
+    connection: &Connection,
+    session_id: &str,
+    cursor: i64,
+) -> Result<Vec<PartRow>, String> {
+    let mut statement = connection
+        .prepare(
+            "select message_id, ordinal, time_created, data from session_part \
+             where session_id = ?1 and time_updated > ?2 \
+             order by time_created asc, ordinal asc",
+        )
+        .map_err(db_error)?;
+
+    let rows = statement
+        .query_map(rusqlite::params![session_id, cursor], |row| {
+            let message_id: String = row.get(0)?;
+            let ordinal: i64 = row.get(1)?;
+            let data: String = row.get(3)?;
+            let data = parse_json(data);
+            let id = data
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{message_id}:{ordinal}"));
+
+            Ok(PartRow {
+                id,
+                message_id,
+                time_created: row.get(2)?,
+                data,
+            })
+        })
+        .map_err(db_error)?;
+
+    let mut parts = Vec::new();
+    for row in rows {
+        parts.push(row.map_err(db_error)?);
+    }
+    Ok(parts)
+}
+
+/// Изменённые строки v2 или полная сессия. Для v1 всегда полное перечитывание.
+#[tauri::command]
+pub fn opencode_load_session_since(
+    session_id: String,
+    since: VersionCursor,
+) -> Result<SessionDelta, String> {
+    let connection = connect()?;
+
+    if has_v2_schema(&connection)? {
+        if let Some(version) = v2_session_version(&connection, &session_id)? {
+            let requires_full = since.schema != "v2"
+                || since.message_count > version.message_count
+                || since.part_count > version.part_count
+                || since.max_updated > version.max_updated
+                || since.time_updated > version.time_updated;
+
+            if requires_full {
+                if let Some(raw) = load_v2_session(&connection, &session_id)? {
+                    return Ok(raw_to_delta(raw, true));
+                }
+            } else {
+                let session = load_session_detail(&connection, &session_id, "session_v2")?
+                    .ok_or_else(|| format!("source-unavailable: session {session_id} not found"))?;
+                let cursor = since.time_updated.max(since.max_updated);
+                let messages = load_v2_message_rows(&connection, &session_id, cursor)?;
+                let parts = load_v2_part_rows(&connection, &session_id, cursor)?;
+                return Ok(SessionDelta {
+                    schema: "v2".to_string(),
+                    full: false,
+                    session,
+                    messages,
+                    parts,
+                    locations: load_locations(&connection, &session_id)?,
+                });
+            }
+        }
+    }
+
+    let raw = load_legacy_session(&connection, &session_id)?;
+    Ok(raw_to_delta(raw, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,6 +1031,194 @@ mod tests {
         assert_eq!(legacy_payload["schema"], "v1");
         assert!(legacy_payload["messages"][0].get("type").is_none());
 
+        drop(_env);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    fn live_file(name: &str) -> PathBuf {
+        let dir = fixture_dir(name);
+        dir.join("session.jsonl")
+    }
+
+    #[test]
+    fn probes_text_file_size_and_mtime() {
+        let path = live_file("probe");
+        std::fs::write(&path, "one\n").unwrap();
+
+        let first = session_live_probe(path.display().to_string()).unwrap();
+        assert_eq!(first.size, 4);
+        assert!(first.mtime_ms > 0.0);
+
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        let second = session_live_probe(path.display().to_string()).unwrap();
+        assert_eq!(second.size, 8);
+
+        std::fs::remove_file(&path).unwrap();
+        let error = session_live_probe(path.display().to_string()).unwrap_err();
+        assert!(error.starts_with("source-unavailable:"), "{error}");
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn reads_only_complete_lines_and_keeps_partial_tail() {
+        let path = live_file("tail");
+        std::fs::write(&path, "one\npartial").unwrap();
+
+        let first = session_live_read_tail(path.display().to_string(), 0).unwrap();
+        assert_eq!(first.text, "one\n");
+        assert_eq!(first.offset, 4);
+        assert!(first.eof);
+
+        std::fs::write(&path, "one\npartial\nrest").unwrap();
+        let second = session_live_read_tail(path.display().to_string(), 4).unwrap();
+        assert_eq!(second.text, "partial\n");
+        assert_eq!(second.offset, 12);
+
+        let empty = session_live_read_tail(path.display().to_string(), 12).unwrap();
+        assert_eq!(empty.text, "");
+        assert_eq!(empty.offset, 12);
+
+        std::fs::write(&path, "héllo\n").unwrap();
+        let multibyte = session_live_read_tail(path.display().to_string(), 0).unwrap();
+        assert_eq!(multibyte.text, "héllo\n");
+        assert_eq!(multibyte.offset, 7);
+
+        std::fs::write(&path, "abc").unwrap();
+        let error = session_live_read_tail(path.display().to_string(), 10).unwrap_err();
+        assert!(error.starts_with("source-rewritten:"), "{error}");
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    fn version_of(session_id: &str) -> OpencodeSessionVersion {
+        opencode_session_version(session_id.to_string()).unwrap()
+    }
+
+    fn cursor_from(version: &OpencodeSessionVersion) -> VersionCursor {
+        VersionCursor {
+            schema: version.schema.clone(),
+            time_updated: version.time_updated,
+            message_count: version.message_count,
+            part_count: version.part_count,
+            max_updated: version.max_updated,
+        }
+    }
+
+    #[test]
+    fn reports_v2_and_v1_versions() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let db = write_v2_fixture("live-version");
+        let _env = use_database(&db);
+
+        let v2 = version_of("s-new");
+        assert_eq!(v2.schema, "v2");
+        assert_eq!(v2.time_updated, 30);
+        assert_eq!(v2.message_count, 4);
+        assert_eq!(v2.part_count, 2);
+        assert!(v2.total_length > 0);
+        assert_eq!(v2.max_updated, 300);
+
+        let v1 = version_of("s-legacy");
+        assert_eq!(v1.schema, "v1");
+        assert_eq!(v1.message_count, 1);
+        assert_eq!(v1.part_count, 1);
+
+        drop(_env);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn loads_changed_v2_rows_and_falls_back_to_full_legacy() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let db = write_v2_fixture("live-since");
+        let _env = use_database(&db);
+
+        let initial = version_of("s-new");
+        let unchanged = opencode_load_session_since("s-new".to_string(), cursor_from(&initial))
+            .unwrap();
+        assert!(!unchanged.full);
+        assert!(unchanged.messages.is_empty());
+        assert!(unchanged.parts.is_empty());
+
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute(
+                "insert into session_message values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    "m-added",
+                    "s-new",
+                    "assistant",
+                    4,
+                    9,
+                    400,
+                    r#"{"content":[{"type":"text","text":"added"}],"snapshot":{"start":"tree-b","end":"tree-c","files":["src/b.ts"]}}"#
+                ],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "insert into session_part values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                rusqlite::params![
+                    "m-added",
+                    "s-new",
+                    0,
+                    "text",
+                    None::<String>,
+                    9,
+                    401,
+                    r#"{"type":"text","text":"added"}"#
+                ],
+            )
+            .unwrap();
+
+        let added = opencode_load_session_since("s-new".to_string(), cursor_from(&initial)).unwrap();
+        assert!(!added.full);
+        assert_eq!(added.messages.len(), 1);
+        assert_eq!(added.messages[0].id, "m-added");
+        assert_eq!(added.parts.len(), 1);
+        assert_eq!(added.parts[0].id, "m-added:0");
+
+        let before_edit = version_of("s-new");
+        connection
+            .execute(
+                "update session_part set data = ?1, time_updated = ?2 \
+                 where message_id = 'm-asst' and ordinal = 0",
+                rusqlite::params![
+                    r#"{"type":"text","text":"edited"}"#,
+                    500
+                ],
+            )
+            .unwrap();
+        let edited =
+            opencode_load_session_since("s-new".to_string(), cursor_from(&before_edit)).unwrap();
+        assert!(!edited.full);
+        assert!(edited.messages.is_empty());
+        assert_eq!(edited.parts.len(), 1);
+        assert_eq!(edited.parts[0].data["text"], "edited");
+
+        let before_delete = version_of("s-new");
+        connection
+            .execute("delete from session_message where id = 'm-added'", [])
+            .unwrap();
+        connection
+            .execute(
+                "delete from session_part where message_id = 'm-added'",
+                [],
+            )
+            .unwrap();
+        let deleted =
+            opencode_load_session_since("s-new".to_string(), cursor_from(&before_delete)).unwrap();
+        assert!(deleted.full);
+        assert_eq!(deleted.messages.len(), 2);
+
+        let legacy = opencode_load_session_since("s-legacy".to_string(), cursor_from(&initial))
+            .unwrap();
+        assert!(legacy.full);
+        assert_eq!(legacy.schema, "v1");
+        assert_eq!(legacy.messages.len(), 1);
+
+        drop(connection);
         drop(_env);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }

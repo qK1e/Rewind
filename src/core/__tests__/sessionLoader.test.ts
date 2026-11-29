@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 import {
   codexOriginFromPath,
   codexSessionListItems,
+  createLiveSource,
   loadClaudeSession,
   loadOpencodeSession,
   loadCodexSession,
@@ -17,6 +18,8 @@ import {
   sessionKeySource,
   sessionOptionKey,
 } from '../sessionLoader'
+import { CodexLiveSource, TextFileLiveSource } from '../live/textSource'
+import { OpencodeLiveSource } from '../live/opencodeSource'
 import { claudeReadResult, claudeToolResult, claudeToolUse, claudeUser } from './fixtures/claude'
 import { opencodeV2Raw, opencodeV2WorktreeRaw } from './fixtures/opencodeV2'
 
@@ -557,6 +560,55 @@ describe('codex session list mapping', () => {
       platform: 'windows',
     })
     expect(codexOriginFromPath('')).toBeUndefined()
+  })
+})
+
+describe('createLiveSource', () => {
+  it('returns null for generic sources and unsupported sessions', () => {
+    expect(createLiveSource(null)).toBeNull()
+  })
+
+  it('chooses a text source for Claude and an opencode source for opencode', () => {
+    const claude = createLiveSource({ source: 'claude', id: 'C:\\logs\\claude.jsonl' })
+    expect(claude).toBeInstanceOf(TextFileLiveSource)
+    expect(claude?.source).toBe('claude')
+
+    const opencode = createLiveSource({ source: 'opencode', id: 'ses_1' })
+    expect(opencode).toBeInstanceOf(OpencodeLiveSource)
+    expect(opencode?.source).toBe('opencode')
+  })
+
+  it('includes known subagent rollouts in the codex source', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'session_live_read_tail') {
+        return Promise.resolve({ text: '', offset: 0, eof: true })
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`))
+    })
+    const source = createLiveSource(
+      { source: 'codex', id: 'root.jsonl', threadId: 'root-1' },
+      [
+        { id: 'root.jsonl', source: 'codex', title: 'root', threadId: 'root-1' },
+        {
+          id: 'child.jsonl',
+          source: 'codex',
+          title: 'child',
+          threadId: 'child-1',
+          agent: { threadId: 'child-1', parentThreadId: 'root-1' },
+        },
+      ],
+    )
+
+    expect(source).toBeInstanceOf(CodexLiveSource)
+    await source?.initialRequest()
+    expect(invoke).toHaveBeenCalledWith('session_live_read_tail', {
+      path: 'root.jsonl',
+      offset: 0,
+    })
+    expect(invoke).toHaveBeenCalledWith('session_live_read_tail', {
+      path: 'child.jsonl',
+      offset: 0,
+    })
   })
 })
 

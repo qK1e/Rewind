@@ -44,6 +44,7 @@ import {
   createCodexSessionRequest,
   createDemoRequest,
   createLegacyDemoRequest,
+  createLiveSource,
   createOpencodeSessionRequest,
   createSessionRequest,
   detectSource,
@@ -54,6 +55,14 @@ import {
   sessionKeyId,
   sessionKeySource,
 } from './core/sessionLoader'
+import {
+  createLivePoller,
+  browserVisibility,
+  type LivePoller,
+  type LiveStatus,
+} from './core/live/liveController'
+import { LiveSourceError, type LiveSessionSource, type LiveSourceDescriptor } from './core/live/types'
+import { createLiveClient, type LiveClient } from './core/pipeline/liveClient'
 import { usePlayer } from './hooks/usePlayer'
 import { useFavorites } from './hooks/useFavorites'
 import { useAppUpdate } from './hooks/useAppUpdate'
@@ -105,13 +114,44 @@ function App() {
   const [focusEdits, setFocusEdits] = useState(false)
   const demoRequested = useRef(false)
   const loadController = useRef<AbortController | null>(null)
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>('off')
+  const [liveMessage, setLiveMessage] = useState<string | null>(null)
+  const [liveStopped, setLiveStopped] = useState(false)
+  const [liveAvailable, setLiveAvailable] = useState(false)
+  const liveOriginRef = useRef<LiveSourceDescriptor | null>(null)
+  const liveSessionRef = useRef<{ poller: LivePoller; client: LiveClient } | null>(null)
+  const liveTokenRef = useRef<symbol | null>(null)
+  const applyLiveUpdateRef = useRef(player.applyLiveUpdate)
+
+  useEffect(() => {
+    applyLiveUpdateRef.current = player.applyLiveUpdate
+  }, [player.applyLiveUpdate])
+
+  const stopLive = useCallback(() => {
+    liveTokenRef.current = null
+    const current = liveSessionRef.current
+    liveSessionRef.current = null
+    if (current) {
+      current.poller.dispose()
+      current.client.close()
+    }
+    setLiveStatus('off')
+    setLiveMessage(null)
+    setLiveStopped(false)
+  }, [])
+
+  useEffect(() => () => stopLive(), [stopLive])
 
   const load = useCallback(
     async (
       request: () => PrepareRequest | Promise<PrepareRequest>,
       sessionKeyOverride: string | null = null,
+      liveOrigin: LiveSourceDescriptor | null = null,
     ) => {
       loadController.current?.abort()
+      stopLive()
+      liveOriginRef.current = null
+      setLiveAvailable(false)
       const controller = new AbortController()
       loadController.current = controller
       setLoading(true)
@@ -123,6 +163,8 @@ function App() {
         if (controller.signal.aborted) return
         loadSession(prepared)
         setActiveSessionKey(sessionKeyOverride)
+        liveOriginRef.current = liveOrigin
+        setLiveAvailable(liveOrigin !== null)
         setRenderEpoch((epoch) => epoch + 1)
         setSelection(null)
         setViewMode('after')
@@ -137,7 +179,7 @@ function App() {
         }
       }
     },
-    [loadSession],
+    [loadSession, stopLive],
   )
 
   useEffect(() => {
@@ -184,7 +226,18 @@ function App() {
   const openFile = useCallback(async () => {
     const path = await pickSessionFile()
     if (!path) return
-    await load(() => createSessionRequest(path, detectSource(path), sessions))
+    const source = detectSource(path)
+    const origin: LiveSourceDescriptor | null =
+      source === 'codex'
+        ? {
+            source: 'codex',
+            id: path,
+            threadId: sessions.find((session) => session.id === path)?.threadId,
+          }
+        : source === 'claude'
+          ? { source: 'claude', id: path }
+          : null
+    await load(() => createSessionRequest(path, source, sessions), null, origin)
   }, [load, sessions])
 
   const openSession = useCallback(
@@ -192,15 +245,97 @@ function App() {
       const source = sessionKeySource(key)
       const id = sessionKeyId(key)
       if (source === 'codex') {
-        void load(() => createCodexSessionRequest(id, sessions), key)
+        const origin: LiveSourceDescriptor = {
+          source: 'codex',
+          id,
+          threadId: sessions.find((session) => session.id === id)?.threadId,
+        }
+        void load(() => createCodexSessionRequest(id, sessions), key, origin)
+        return
+      }
+      if (source === 'claude') {
+        void load(() => createSessionRequest(id, 'claude'), key, { source: 'claude', id })
         return
       }
       if (source === 'opencode' || source === null) {
-        void load(() => createOpencodeSessionRequest(id), key)
+        void load(() => createOpencodeSessionRequest(id), key, { source: 'opencode', id })
       }
     },
     [load, sessions],
   )
+
+  const liveActive =
+    liveStatus === 'connecting' || liveStatus === 'live' || liveStatus === 'idle'
+
+  const toggleLive = useCallback(async () => {
+    if (liveActive) {
+      stopLive()
+      return
+    }
+    const origin = liveOriginRef.current
+    if (!origin) return
+
+    const token = Symbol('live')
+    liveTokenRef.current = token
+    setLiveStatus('connecting')
+    setLiveMessage(null)
+    setLiveStopped(false)
+
+    let client: LiveClient | null = null
+    let source: LiveSessionSource | null = null
+    try {
+      source = createLiveSource(origin, sessions)
+      if (!source) {
+        setLiveStatus('off')
+        setLiveAvailable(false)
+        return
+      }
+
+      client = createLiveClient()
+      const request = await source.initialRequest()
+      if (liveTokenRef.current !== token) {
+        source.close()
+        client.close()
+        return
+      }
+      await client.init(request)
+      if (liveTokenRef.current !== token) {
+        source.close()
+        client.close()
+        return
+      }
+
+      const poller = createLivePoller({
+        source,
+        client,
+        onUpdate: (update) => applyLiveUpdateRef.current(update),
+        onStatus: (status, message) => {
+          setLiveStatus(status)
+          setLiveMessage(message ?? null)
+        },
+        onStopped: () => {
+          const current = liveSessionRef.current
+          liveSessionRef.current = null
+          current?.poller.dispose()
+          current?.client.close()
+          liveTokenRef.current = null
+          setLiveStopped(true)
+        },
+        visibility: browserVisibility(),
+      })
+      liveSessionRef.current = { poller, client }
+      poller.start()
+    } catch (cause) {
+      const error = LiveSourceError.from(cause)
+      source?.close()
+      client?.close()
+      if (liveTokenRef.current !== token) return
+      liveTokenRef.current = null
+      setLiveStatus('error')
+      setLiveMessage(error.message)
+      setLiveStopped(true)
+    }
+  }, [liveActive, sessions, stopLive])
 
   const currentSessionKey = player.session
     ? activeSessionKey ?? sessionKey(player.session)
@@ -463,6 +598,17 @@ function App() {
 
   const { pause, seekActive, seekStep, seekRetro, toggle, setTimeline } = player
   const [stepJumpToken, setStepJumpToken] = useState(0)
+
+  // Сжатый таймлайн правок должен учитывать live-обновления: новые правки
+  // попадают в него, а текущая позиция и скорость сохраняются.
+  useEffect(() => {
+    if (!focusMode) return
+    setTimeline(
+      focusTimeline.totalMs,
+      undefined,
+      focusTimeline.segments.map((segment) => segment.focusEnd),
+    )
+  }, [focusMode, focusTimeline, setTimeline])
   const bumpStepJump = useCallback(() => setStepJumpToken((token) => token + 1), [])
 
   // Ретро-перемотка меняет только активный шаг, но панель «Диалог» должна
@@ -709,9 +855,21 @@ function App() {
         onSpeed={player.setSpeed}
         onPrevStep={() => moveStep(-1)}
         onNextStep={() => moveStep(1)}
+        liveAvailable={liveAvailable}
+        liveActive={liveActive}
+        liveStatus={liveStatus}
+        liveMessage={liveMessage}
+        newSteps={player.newSteps}
+        onToggleLive={() => void toggleLive()}
+        onSeekToNew={player.seekToNew}
       />
 
       {error ? <div className="error-banner">{error}</div> : null}
+      {liveStatus === 'error' && liveStopped && liveMessage ? (
+        <div className="live-error-banner" data-testid="live-error">
+          живое слежение остановлено: {liveMessage}
+        </div>
+      ) : null}
 
       <main className="workspace">
         <ChatPanel
@@ -724,6 +882,9 @@ function App() {
           emptyHint={focusMode ? 'В сессии нет правок.' : 'Нажмите Play, чтобы начать.'}
           onStepSelect={selectStep}
           stepJumpToken={stepJumpToken}
+          resetToken={renderEpoch}
+          newSteps={player.newSteps}
+          onSeekToNew={player.seekToNew}
         />
 
         <div className="center-column">
