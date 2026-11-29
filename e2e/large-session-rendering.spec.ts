@@ -230,6 +230,31 @@ test('keeps scroll position when clicking an old block in a long session', async
   await expect.poll(() => activeRowVisible(page)).toBe(true)
 })
 
+test('retro seek reveals an unmounted early block in a virtualized session', async ({
+  page,
+}) => {
+  await installLargeSessionMock(page)
+  await openLargeSession(page)
+  await page.getByTestId('play-toggle').click()
+  await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+  await seekToEnd(page)
+
+  const chat = page.getByTestId('chat-scroll')
+  // Ранняя строка не смонтирована, поэтому показ идёт запасным путём по rowOffset.
+  await expect(chat.locator('[data-step-index="0"]')).toHaveCount(0)
+
+  await page.getByTestId('retro-scrubber').evaluate((element) => {
+    const input = element as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(input, '0')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+  await expect(page.getByTestId('step-position')).toContainText('1/')
+  await expect.poll(() => activeRowVisible(page)).toBe(true)
+  expect(await nearBottom(page, '[data-testid="chat-scroll"]')).toBe(false)
+})
+
 test('inactive rows do not re-render while the active step plays', async ({ page }) => {
   await page.goto('/?demo=1')
   await expect(page.getByTestId('session-title')).toBeVisible()
