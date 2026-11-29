@@ -426,9 +426,19 @@ function App() {
   const previousSessionChange = findChangeIndex(sessionChanges, activeIndex, -1)
   const nextSessionChange = findChangeIndex(sessionChanges, activeIndex, 1)
 
-  const { pause, seekActive, seekStep, toggle, setTimeline } = player
+  const { pause, seekActive, seekStep, seekRetro, toggle, setTimeline } = player
   const [stepJumpToken, setStepJumpToken] = useState(0)
   const bumpStepJump = useCallback(() => setStepJumpToken((token) => token + 1), [])
+
+  // Ретро-перемотка меняет только активный шаг, но панель «Диалог» должна
+  // показать его, а не остаться у конца сессии. Переиспользуем токен перехода.
+  const seekRetrospective = useCallback(
+    (value: number) => {
+      seekRetro(value)
+      bumpStepJump()
+    },
+    [seekRetro, bumpStepJump],
+  )
 
   const timeForStep = useCallback(
     (index: number): number | null => {
@@ -625,7 +635,7 @@ function App() {
         onToggle={player.toggle}
         onRestart={player.restart}
         onSeek={player.seek}
-        onRetroSeek={player.seekRetro}
+        onRetroSeek={seekRetrospective}
         onSpeed={player.setSpeed}
         onPrevStep={() => moveStep(-1)}
         onNextStep={() => moveStep(1)}

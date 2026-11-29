@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createDemoSession } from '../src/core/demo/demoSession'
 import { buildReplay } from '../src/core/engine/replay'
+import { isNearBottom, type ScrollMetrics } from '../src/lib/scroll'
 
 const demoReplay = buildReplay(createDemoSession())
 const steps = demoReplay.steps
@@ -37,6 +38,25 @@ async function loadDemoPaused(page: Page) {
   await expect(page.getByTestId('session-title')).toContainText('Demo', { timeout: 20_000 })
   await page.getByTestId('play-toggle').click()
   await expect(page.getByTestId('play-toggle')).toHaveText('▶')
+}
+
+async function metrics(locator: Locator): Promise<ScrollMetrics> {
+  return locator.evaluate((element) => ({
+    scrollHeight: element.scrollHeight,
+    scrollTop: element.scrollTop,
+    clientHeight: element.clientHeight,
+  }))
+}
+
+async function activeRowVisible(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const scroll = document.querySelector('[data-testid="chat-scroll"]')
+    const active = scroll?.querySelector('[data-step-index].is-active')
+    if (!scroll || !active) return false
+    const scrollRect = scroll.getBoundingClientRect()
+    const rowRect = active.getBoundingClientRect()
+    return rowRect.top < scrollRect.bottom && rowRect.bottom > scrollRect.top
+  })
 }
 
 test('keeps later dialogue blocks when jumping to an old block', async ({ page }) => {
@@ -89,4 +109,48 @@ test('the retro scrubber changes activity without hiding blocks', async ({ page 
   await expect(page.getByTestId('step-position')).toHaveText(`${reasoningIndex + 1}/${steps.length}`)
   await expect(page.getByTestId('scrubber')).toHaveValue(String(demoReplay.totalMs))
   await expect(page.locator('.bubble.assistant', { hasText: 'Изменения применены' })).toBeVisible()
+})
+
+test('retro seek from the bottom shows the early block instead of the session end', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 360 })
+  await loadDemoPaused(page)
+  await seek(page, demoReplay.totalMs)
+  await expect(page.getByTestId('step-position')).toHaveText(`${steps.length}/${steps.length}`)
+
+  const scroll = page.getByTestId('chat-scroll')
+  await expect
+    .poll(async () => (await metrics(scroll)).scrollHeight)
+    .toBeGreaterThan((await metrics(scroll)).clientHeight)
+  expect(isNearBottom(await metrics(scroll))).toBe(true)
+
+  await seekRetro(page, steps[userIndex].startMs)
+  await expect(page.getByTestId('step-position')).toHaveText(`${userIndex + 1}/${steps.length}`)
+  await expect.poll(() => activeRowVisible(page)).toBe(true)
+
+  // Панель показала ранний блок минимальной прокруткой, а не ушла к концу сессии.
+  expect(isNearBottom(await metrics(scroll))).toBe(false)
+})
+
+test('jumping to the last step keeps the panel at the bottom and following', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 600 })
+  await loadDemoPaused(page)
+  await seek(page, demoReplay.totalMs)
+  await seekRetro(page, steps[userIndex].startMs)
+
+  for (let index = userIndex; index < lastIndex; index += 1) {
+    await page.getByTestId('step-next').click()
+  }
+  await expect(page.getByTestId('step-position')).toHaveText(`${steps.length}/${steps.length}`)
+
+  const scroll = page.getByTestId('chat-scroll')
+  expect(isNearBottom(await metrics(scroll))).toBe(true)
+
+  await page.getByTestId('play-toggle').click()
+  await page.waitForTimeout(600)
+  await page.getByTestId('play-toggle').click()
+  expect(isNearBottom(await metrics(scroll))).toBe(true)
 })

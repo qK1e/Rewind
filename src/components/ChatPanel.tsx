@@ -220,10 +220,21 @@ export function ChatPanel({
     if (!scroll) return
     const realIndex = activeIndexRef.current
     if (realIndex < 0) return
+    // Показ выбранного блока важнее автоследования: иначе следующий кадр
+    // вернёт панель к концу сессии. После прокрутки следование восстановится,
+    // только если блок действительно оказался у нижней границы.
+    stickRef.current = false
+    outputStickRef.current = false
+    const syncStick = () => {
+      stickRef.current = isNearBottom(scroll)
+      const output = outputRef.current
+      if (output) outputStickRef.current = isNearBottom(output)
+    }
     const row = scroll.querySelector<HTMLElement>(`[data-step-index="${realIndex}"]`)
     if (row) {
       row.scrollIntoView({ block: 'nearest' })
       setScrollTop(scroll.scrollTop)
+      syncStick()
       return
     }
     const position = rowsRef.current.findIndex((candidate) => candidate.index === realIndex)
@@ -238,9 +249,13 @@ export function ChatPanel({
     let target: number | null = null
     if (top < current) target = top
     else if (top + height > current + viewport) target = top + height - viewport
-    if (target === null) return
+    if (target === null) {
+      syncStick()
+      return
+    }
     scroll.scrollTop = target
     setScrollTop(target)
+    syncStick()
   }, [stepJumpToken, rowOffset])
 
   if (count <= 0) {
