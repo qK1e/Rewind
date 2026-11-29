@@ -1,21 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionMeta } from '../core/model'
 import { sessionOptionKey } from '../core/sessionLoader'
+import { readFavorites, toggleFavorite, writeFavorites } from '../lib/favorites'
 import { formatRelative } from '../lib/format'
 import {
+  ALL_PROJECTS,
+  NO_PROJECT,
   availableEnvironments,
+  availableProjects,
   availableSources,
   defaultSessionCount,
   environmentCounts,
   environmentLabel,
+  favoriteCount,
   filterSessions,
   groupSessions,
+  projectCounts,
+  projectLabel,
   sessionSourceLabel,
   sourceCounts,
   sourceLabel,
   subagentSessionCount,
   type SessionEnvironmentFilter,
   type SessionGroup,
+  type SessionProjectFilter,
   type SessionSourceFilter,
 } from '../lib/sessionList'
 
@@ -104,6 +112,10 @@ export function SessionPicker({
   const [environmentFilter, setEnvironmentFilter] =
     useState<SessionEnvironmentFilter>('all')
   const [includeSubagents, setIncludeSubagents] = useState(false)
+  const [projectFilter, setProjectFilter] =
+    useState<SessionProjectFilter>(ALL_PROJECTS)
+  const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [favorites, setFavorites] = useState<Set<string>>(() => readFavorites())
   const [active, setActive] = useState(0)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(420)
@@ -152,11 +164,27 @@ export function SessionPicker({
     resetListing()
   }
 
+  const chooseProject = (project: SessionProjectFilter) => {
+    setProjectFilter(project)
+    resetListing()
+  }
+
+  const toggleFavoritesOnly = () => {
+    setFavoritesOnly((current) => !current)
+    resetListing()
+  }
+
+  const toggleFavoriteFor = (key: string) => {
+    setFavorites((current) => toggleFavorite(current, key))
+  }
+
   const resetFilters = () => {
     setQuery('')
     setSourceFilter('all')
     setEnvironmentFilter('all')
     setIncludeSubagents(false)
+    setProjectFilter(ALL_PROJECTS)
+    setFavoritesOnly(false)
     resetListing()
   }
 
@@ -167,8 +195,20 @@ export function SessionPicker({
         source: sourceFilter,
         environment: environmentFilter,
         includeSubagents,
+        project: projectFilter,
+        favoritesOnly,
+        favorites,
       }),
-    [sessions, query, sourceFilter, environmentFilter, includeSubagents],
+    [
+      sessions,
+      query,
+      sourceFilter,
+      environmentFilter,
+      includeSubagents,
+      projectFilter,
+      favoritesOnly,
+      favorites,
+    ],
   )
   const groups = useMemo(() => groupSessions(visibleSessions), [visibleSessions])
   const rows = useMemo(() => rowsForGroups(groups), [groups])
@@ -217,8 +257,19 @@ export function SessionPicker({
         source: 'all',
         environment: environmentFilter,
         includeSubagents,
+        project: projectFilter,
+        favoritesOnly,
+        favorites,
       }),
-    [sessions, query, environmentFilter, includeSubagents],
+    [
+      sessions,
+      query,
+      environmentFilter,
+      includeSubagents,
+      projectFilter,
+      favoritesOnly,
+      favorites,
+    ],
   )
   const envCounts = useMemo(
     () =>
@@ -227,8 +278,81 @@ export function SessionPicker({
         source: sourceFilter,
         environment: 'all',
         includeSubagents,
+        project: projectFilter,
+        favoritesOnly,
+        favorites,
       }),
-    [sessions, query, sourceFilter, includeSubagents],
+    [
+      sessions,
+      query,
+      sourceFilter,
+      includeSubagents,
+      projectFilter,
+      favoritesOnly,
+      favorites,
+    ],
+  )
+  const projects = useMemo(
+    () =>
+      availableProjects(sessions, {
+        query,
+        source: sourceFilter,
+        environment: environmentFilter,
+        includeSubagents,
+        project: ALL_PROJECTS,
+        favoritesOnly,
+        favorites,
+      }),
+    [
+      sessions,
+      query,
+      sourceFilter,
+      environmentFilter,
+      includeSubagents,
+      favoritesOnly,
+      favorites,
+    ],
+  )
+  const projectsCounts = useMemo(
+    () =>
+      projectCounts(sessions, {
+        query,
+        source: sourceFilter,
+        environment: environmentFilter,
+        includeSubagents,
+        project: ALL_PROJECTS,
+        favoritesOnly,
+        favorites,
+      }),
+    [
+      sessions,
+      query,
+      sourceFilter,
+      environmentFilter,
+      includeSubagents,
+      favoritesOnly,
+      favorites,
+    ],
+  )
+  const favoritesCount = useMemo(
+    () =>
+      favoriteCount(sessions, {
+        query,
+        source: sourceFilter,
+        environment: environmentFilter,
+        includeSubagents,
+        project: projectFilter,
+        favorites,
+      }),
+    [
+      sessions,
+      query,
+      sourceFilter,
+      environmentFilter,
+      includeSubagents,
+      projectFilter,
+      favorites,
+    ],
   )
   const allSourceCount = useMemo(
     () =>
@@ -237,8 +361,19 @@ export function SessionPicker({
         source: 'all',
         environment: environmentFilter,
         includeSubagents,
+        project: projectFilter,
+        favoritesOnly,
+        favorites,
       }).length,
-    [sessions, query, environmentFilter, includeSubagents],
+    [
+      sessions,
+      query,
+      environmentFilter,
+      includeSubagents,
+      projectFilter,
+      favoritesOnly,
+      favorites,
+    ],
   )
   const allEnvironmentCount = useMemo(
     () =>
@@ -247,8 +382,40 @@ export function SessionPicker({
         source: sourceFilter,
         environment: 'all',
         includeSubagents,
+        project: projectFilter,
+        favoritesOnly,
+        favorites,
       }).length,
-    [sessions, query, sourceFilter, includeSubagents],
+    [
+      sessions,
+      query,
+      sourceFilter,
+      includeSubagents,
+      projectFilter,
+      favoritesOnly,
+      favorites,
+    ],
+  )
+  const allProjectCount = useMemo(
+    () =>
+      filterSessions(sessions, {
+        query,
+        source: sourceFilter,
+        environment: environmentFilter,
+        includeSubagents,
+        project: ALL_PROJECTS,
+        favoritesOnly,
+        favorites,
+      }).length,
+    [
+      sessions,
+      query,
+      sourceFilter,
+      environmentFilter,
+      includeSubagents,
+      favoritesOnly,
+      favorites,
+    ],
   )
   const subagentCount = useMemo(() => subagentSessionCount(sessions), [sessions])
   const defaultCount = useMemo(() => defaultSessionCount(sessions), [sessions])
@@ -265,6 +432,10 @@ export function SessionPicker({
                 : ''
             }`
           : `${visibleSessions.length} из ${listedTotal} сессий`
+
+  useEffect(() => {
+    writeFavorites(favorites)
+  }, [favorites])
 
   useEffect(() => {
     if (!open) return
@@ -324,6 +495,12 @@ export function SessionPicker({
         return
       }
       if (event.key === 'Enter' && activeSession) {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('.session-favorite')
+        ) {
+          return
+        }
         event.preventDefault()
         select(activeSession)
       }
@@ -545,6 +722,49 @@ export function SessionPicker({
                   </button>
                 </div>
               ) : null}
+
+              <div className="session-filter-row">
+                <span className="session-filter-label">Избранное</span>
+                <button
+                  type="button"
+                  className={`session-chip${favoritesOnly ? ' active' : ''}`}
+                  onClick={toggleFavoritesOnly}
+                  aria-pressed={favoritesOnly}
+                >
+                  Избранное <span>{favoritesCount}</span>
+                </button>
+              </div>
+
+              {projects.length > 0 ? (
+                <div className="session-filter-row session-filter-row-scroll">
+                  <span className="session-filter-label">Проект</span>
+                  <div
+                    className="session-filter-scroll"
+                    role="group"
+                    aria-label="Фильтр по проекту"
+                  >
+                    <button
+                      type="button"
+                      className={`session-chip${projectFilter === ALL_PROJECTS ? ' active' : ''}`}
+                      onClick={() => chooseProject(ALL_PROJECTS)}
+                    >
+                      Все проекты <span>{allProjectCount}</span>
+                    </button>
+                    {projects.map((project) => (
+                      <button
+                        key={project}
+                        type="button"
+                        className={`session-chip${projectFilter === project ? ' active' : ''}`}
+                        title={project === NO_PROJECT ? undefined : project}
+                        onClick={() => chooseProject(project)}
+                      >
+                        {projectLabel(project)}{' '}
+                        <span>{projectsCounts[project] ?? 0}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             <div
@@ -568,40 +788,68 @@ export function SessionPicker({
                         <span className="session-group-count">{row.count}</span>
                       </div>
                     ) : (
-                      <button
+                      <div
                         key={row.key}
-                        type="button"
-                        className={`session-row${row.key === activeKey ? ' active' : ''}`}
+                        className="session-row-wrap"
                         style={{ top, height }}
-                        onClick={() => select(row.session)}
-                        onMouseEnter={() =>
-                          setActive(sessionIndexByKey.get(row.key) ?? 0)
-                        }
                       >
-                        <span className="session-row-title" title={row.session.title}>
-                          {row.session.title}
-                        </span>
-                        <span className="session-row-meta">
-                          <span className="session-badge">
-                            {sessionSourceLabel(row.session)}
+                        <button
+                          type="button"
+                          className={`session-row${row.key === activeKey ? ' active' : ''}`}
+                          onClick={() => select(row.session)}
+                          onMouseEnter={() =>
+                            setActive(sessionIndexByKey.get(row.key) ?? 0)
+                          }
+                        >
+                          <span className="session-row-title" title={row.session.title}>
+                            {row.session.title}
                           </span>
-                          {row.session.agent ? (
-                            <span className="session-badge agent">
-                              {row.session.agent.path ??
-                                row.session.agent.nickname ??
-                                'субагент'}
+                          <span className="session-row-meta">
+                            <span className="session-badge">
+                              {sessionSourceLabel(row.session)}
                             </span>
-                          ) : null}
-                          {row.session.directory ? (
-                            <span className="session-row-directory">
-                              {row.session.directory}
+                            {row.session.agent ? (
+                              <span className="session-badge agent">
+                                {row.session.agent.path ??
+                                  row.session.agent.nickname ??
+                                  'субагент'}
+                              </span>
+                            ) : null}
+                            {row.session.directory ? (
+                              <span className="session-row-directory">
+                                {row.session.directory}
+                              </span>
+                            ) : null}
+                            <span className="session-row-time">
+                              {formatRelative(row.session.updatedAt)}
                             </span>
-                          ) : null}
-                          <span className="session-row-time">
-                            {formatRelative(row.session.updatedAt)}
                           </span>
-                        </span>
-                      </button>
+                        </button>
+                        <button
+                          type="button"
+                          className={`session-favorite${favorites.has(row.key) ? ' active' : ''}`}
+                          aria-pressed={favorites.has(row.key)}
+                          aria-label={
+                            favorites.has(row.key)
+                              ? 'Убрать из избранного'
+                              : 'В избранное'
+                          }
+                          title={
+                            favorites.has(row.key)
+                              ? 'Убрать из избранного'
+                              : 'В избранное'
+                          }
+                          onClick={(event) => {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            toggleFavoriteFor(row.key)
+                          }}
+                        >
+                          <span aria-hidden="true">
+                            {favorites.has(row.key) ? '★' : '☆'}
+                          </span>
+                        </button>
+                      </div>
                     ),
                   )}
                 </div>

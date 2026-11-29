@@ -240,3 +240,89 @@ test('shows an empty state when no local sessions are available', async ({ page 
   await expect(dialog.getByRole('button', { name: 'Открыть файл…' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Демо' })).toBeVisible()
 })
+
+test('marks a session as favorite without opening it and persists the mark', async ({
+  page,
+}) => {
+  await installTauriMock(page, codexSessions(3))
+  await page.goto('/')
+  await page.getByTestId('open-sessions').click()
+
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  const row = dialog.locator('.session-row-wrap', { hasText: 'Session 1' })
+  await row.getByRole('button', { name: 'В избранное' }).click()
+
+  await expect(dialog).toBeVisible()
+  await expect(page.getByTestId('session-title')).toHaveCount(0)
+  const pressed = row.getByRole('button', { name: 'Убрать из избранного' })
+  await expect(pressed).toHaveAttribute('aria-pressed', 'true')
+
+  const favoriteChip = dialog.locator('.session-chip', { hasText: 'Избранное' })
+  await expect(favoriteChip).toContainText('1')
+  await favoriteChip.click()
+  await expect(dialog.locator('.session-row')).toHaveCount(1)
+  await expect(dialog.locator('.session-row')).toContainText('Session 1')
+
+  await page.reload()
+  await page.getByTestId('open-sessions').click()
+
+  const reloaded = page.getByRole('dialog', { name: 'Выбор сессии' })
+  const reloadedChip = reloaded.locator('.session-chip', {
+    hasText: 'Избранное',
+  })
+  await expect(reloadedChip).toContainText('1')
+  await reloadedChip.click()
+  await expect(reloaded.locator('.session-row')).toHaveCount(1)
+  await expect(reloaded.locator('.session-row')).toContainText('Session 1')
+})
+
+test('filters by project, combines it with favorites and resets filters', async ({
+  page,
+}) => {
+  await installTauriMock(page, codexSessions(6))
+  await page.goto('/')
+  await page.getByTestId('open-sessions').click()
+
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  const windowsProject = dialog.locator('.session-chip', {
+    hasText: 'C:/work/project',
+  })
+  await expect(windowsProject).toContainText('3')
+  await expect(
+    dialog.locator('.session-chip', { hasText: '/home/user/project' }),
+  ).toContainText('3')
+  await windowsProject.click()
+  await expect(dialog.locator('.session-modal-subtitle')).toHaveText(
+    '3 из 6 сессий',
+  )
+  await expect(dialog.locator('.session-group')).toHaveCount(1)
+  await expect(dialog.locator('.session-group')).toContainText(
+    'Codex · Windows',
+  )
+
+  const row = dialog.locator('.session-row-wrap', { hasText: 'Session 3' })
+  await row.getByRole('button', { name: 'В избранное' }).click()
+  await dialog.locator('.session-chip', { hasText: 'Избранное' }).click()
+  await expect(dialog.locator('.session-row')).toHaveCount(1)
+  await expect(dialog.locator('.session-row')).toContainText('Session 3')
+  await expect(dialog.locator('.session-modal-subtitle')).toHaveText(
+    '1 из 6 сессий',
+  )
+
+  await dialog
+    .getByLabel('Поиск по сессиям')
+    .fill('missing session')
+  await expect(dialog.getByText('Ничего не найдено')).toBeVisible()
+  await expect(dialog.locator('.session-modal-subtitle')).toHaveText(
+    '0 из 6 сессий',
+  )
+
+  await dialog.getByRole('button', { name: 'Сбросить фильтры' }).click()
+  await expect(dialog.locator('.session-row')).toHaveCount(6)
+  await expect(dialog.locator('.session-modal-subtitle')).toHaveText(
+    '6 локальных сессий',
+  )
+  await expect(
+    dialog.locator('.session-chip', { hasText: 'Избранное' }),
+  ).toContainText('1')
+})

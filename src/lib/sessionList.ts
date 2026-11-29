@@ -3,11 +3,20 @@ import type { SessionMeta, SessionSource } from '../core/model'
 export type SessionSourceFilter = SessionSource | 'all'
 export type SessionEnvironmentFilter = 'all' | 'local' | 'windows' | `wsl:${string}`
 
+/** `all` снимает фильтр, остальные значения — ключи проектов и `none`. */
+export type SessionProjectFilter = 'all' | string
+
+export const ALL_PROJECTS: SessionProjectFilter = 'all'
+export const NO_PROJECT = 'none'
+
 export interface SessionFilters {
   query: string
   source: SessionSourceFilter
   environment: SessionEnvironmentFilter
   includeSubagents?: boolean
+  project?: SessionProjectFilter
+  favoritesOnly?: boolean
+  favorites?: ReadonlySet<string>
 }
 
 export interface SessionGroup {
@@ -69,6 +78,10 @@ export function groupKey(session: SessionMeta): string {
   return `${session.source}:${environmentKey(session)}`
 }
 
+export function sessionKey(session: SessionMeta): string {
+  return `${session.source}:${session.id}`
+}
+
 export function matchesQuery(session: SessionMeta, query: string): boolean {
   const needle = normalizeSessionPath(query).toLowerCase()
   if (!needle) return true
@@ -102,6 +115,36 @@ export function normalizeSessionPath(path: string): string {
   return stripped
 }
 
+function trimTrailingSeparators(path: string): string {
+  let result = path
+  while (result.length > 1 && /[\\/]$/.test(result)) {
+    if (/^[a-zA-Z]:[\\/]$/.test(result)) break
+    result = result.slice(0, -1)
+  }
+  return result
+}
+
+function compareProjectKeys(left: string, right: string): number {
+  if (left === NO_PROJECT) return right === NO_PROJECT ? 0 : 1
+  if (right === NO_PROJECT) return -1
+  return left.localeCompare(right)
+}
+
+/**
+ * Ключ проекта — нормализованная рабочая директория без завершающего
+ * разделителя. Сессии без директории получают отдельный ключ `none`.
+ */
+export function projectKey(session: SessionMeta): string {
+  const normalized = trimTrailingSeparators(
+    normalizeSessionPath(session.directory ?? ''),
+  )
+  return normalized || NO_PROJECT
+}
+
+export function projectLabel(project: string): string {
+  return project === NO_PROJECT ? 'Без проекта' : project
+}
+
 export function defaultSessionCount(sessions: SessionMeta[]): number {
   return sessions.reduce((count, session) => count + (session.agent ? 0 : 1), 0)
 }
@@ -110,17 +153,46 @@ export function subagentSessionCount(sessions: SessionMeta[]): number {
   return sessions.length - defaultSessionCount(sessions)
 }
 
+interface FilterSubject {
+  ignoreProject?: boolean
+  ignoreFavorites?: boolean
+}
+
+function matchesSharedFilters(
+  session: SessionMeta,
+  filters: SessionFilters,
+  subject: FilterSubject = {},
+): boolean {
+  if (filters.includeSubagents !== true && session.agent) return false
+  if (!matchesQuery(session, filters.query)) return false
+  if (
+    !subject.ignoreProject &&
+    filters.project !== undefined &&
+    filters.project !== ALL_PROJECTS &&
+    projectKey(session) !== filters.project
+  ) {
+    return false
+  }
+  if (
+    !subject.ignoreFavorites &&
+    filters.favoritesOnly === true &&
+    !filters.favorites?.has(sessionKey(session))
+  ) {
+    return false
+  }
+  return true
+}
+
 export function filterSessions(sessions: SessionMeta[], filters: SessionFilters): SessionMeta[] {
   return sessions.filter((session) => {
     if (filters.source !== 'all' && session.source !== filters.source) return false
-    if (filters.includeSubagents !== true && session.agent) return false
     if (
       filters.environment !== 'all' &&
       environmentKey(session) !== filters.environment
     ) {
       return false
     }
-    return matchesQuery(session, filters.query)
+    return matchesSharedFilters(session, filters)
   })
 }
 
@@ -193,14 +265,13 @@ export function sourceCounts(
     generic: 0,
   }
   for (const session of sessions) {
-    if (filters.includeSubagents !== true && session.agent) continue
+    if (!matchesSharedFilters(session, filters)) continue
     if (
       filters.environment !== 'all' &&
       environmentKey(session) !== filters.environment
     ) {
       continue
     }
-    if (!matchesQuery(session, filters.query)) continue
     counts[session.source] += 1
   }
   return counts
@@ -213,10 +284,68 @@ export function environmentCounts(
   const counts: Partial<Record<SessionEnvironmentFilter, number>> = {}
   for (const session of sessions) {
     if (filters.source !== 'all' && session.source !== filters.source) continue
-    if (filters.includeSubagents !== true && session.agent) continue
-    if (!matchesQuery(session, filters.query)) continue
+    if (!matchesSharedFilters(session, filters)) continue
     const key = environmentKey(session)
     counts[key] = (counts[key] ?? 0) + 1
   }
   return counts
+}
+
+export function availableProjects(
+  sessions: SessionMeta[],
+  filters: SessionFilters,
+): string[] {
+  const present = new Set<string>()
+  for (const session of sessions) {
+    if (filters.source !== 'all' && session.source !== filters.source) continue
+    if (
+      filters.environment !== 'all' &&
+      environmentKey(session) !== filters.environment
+    ) {
+      continue
+    }
+    if (!matchesSharedFilters(session, filters, { ignoreProject: true })) continue
+    present.add(projectKey(session))
+  }
+  return [...present].sort(compareProjectKeys)
+}
+
+export function projectCounts(
+  sessions: SessionMeta[],
+  filters: SessionFilters,
+): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const session of sessions) {
+    if (filters.source !== 'all' && session.source !== filters.source) continue
+    if (
+      filters.environment !== 'all' &&
+      environmentKey(session) !== filters.environment
+    ) {
+      continue
+    }
+    if (!matchesSharedFilters(session, filters, { ignoreProject: true })) continue
+    const key = projectKey(session)
+    counts[key] = (counts[key] ?? 0) + 1
+  }
+  return counts
+}
+
+export function favoriteCount(
+  sessions: SessionMeta[],
+  filters: SessionFilters,
+): number {
+  let count = 0
+  for (const session of sessions) {
+    if (filters.source !== 'all' && session.source !== filters.source) continue
+    if (
+      filters.environment !== 'all' &&
+      environmentKey(session) !== filters.environment
+    ) {
+      continue
+    }
+    if (!matchesSharedFilters(session, filters, { ignoreFavorites: true })) continue
+    if (!filters.favorites?.has(sessionKey(session))) continue
+    count += 1
+  }
+  return count
 }

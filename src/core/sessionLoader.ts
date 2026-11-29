@@ -18,7 +18,7 @@ import {
 } from './model'
 import { codexOriginFromPath, prepareSession } from './pipeline/prepareSession'
 import type { PrepareRequest, TextSource } from './pipeline/protocol'
-import { normalizeSessionPath } from '../lib/sessionList'
+import { normalizeSessionPath, sessionKey } from '../lib/sessionList'
 
 interface OpencodeSessionSummary {
   id: string
@@ -101,7 +101,7 @@ export async function listCodexSessions(): Promise<SessionListItem[]> {
 }
 
 export function sessionOptionKey(session: SessionMeta): string {
-  return `${session.source}:${session.id}`
+  return sessionKey(session)
 }
 
 export function sessionKeySource(key: string): SessionSource | null {
