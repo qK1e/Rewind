@@ -24,10 +24,11 @@
 - [x] 4.1 Поднять версию до 0.2.1 в `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`.
 - [x] 4.2 Собрать MSI и NSIS с ключом подписи updater из `~/.rewind/updater-keys`.
 - [x] 4.3 Проверить артефакты и подписи в `src-tauri/target/release/bundle`; замер на сессии «Реализация вехи M0»: 47 шагов, 98 файлов, ~3,2 с, `unavailable` нет.
-- [ ] 4.4 Открыть установленную 0.2.1 на сессии со снапшотами и убедиться, что окна консоли не появляются.
+- [x] 4.4 Открыть установленную 0.2.1 на сессии со снапшотами и убедиться, что окна консоли не появляются.
 
 ## 5. Документация и спека
 
 - [x] 5.1 Обновить `README.md`: чтение шага двумя процессами git, `CREATE_NO_WINDOW`, число Rust-тестов.
 - [x] 5.2 Добавить delta-спеку `session-loading` и прогнать `openspec validate fix-opencode-git-console-flash --strict`.
-- [ ] 5.3 После проверки сборки закоммитить изменение; архивировать change через `openspec archive` при публикации релиза.
+- [x] 5.3 Закоммитить изменение (`Add OpenSpec change for snapshot git console flashing`, `Stop showing git console windows when loading snapshots`, `Release v0.2.1`).
+- [ ] 5.4 Архивировать change через `openspec archive` после публикации релиза.
