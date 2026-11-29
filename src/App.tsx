@@ -54,7 +54,8 @@ import {
   sessionKeySource,
 } from './core/sessionLoader'
 import { usePlayer } from './hooks/usePlayer'
-import { sessionSourceLabel } from './lib/sessionList'
+import { useFavorites } from './hooks/useFavorites'
+import { sessionKey, sessionSourceLabel } from './lib/sessionList'
 
 const TerminalPanel = lazy(() =>
   import('./components/TerminalPanel').then((module) => ({ default: module.TerminalPanel })),
@@ -85,11 +86,13 @@ function findLastBashIndex(replay: Replay | null, activeIndex: number): number {
 function App() {
   const player = usePlayer()
   const { loadSession } = player
+  const { favorites, toggleFavorite } = useFavorites()
   const isTauri = isTauriRuntime()
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(isTauri)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [activeSessionKey, setActiveSessionKey] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ path: string; autoPath: string | null } | null>(
     null,
   )
@@ -100,7 +103,10 @@ function App() {
   const loadController = useRef<AbortController | null>(null)
 
   const load = useCallback(
-    async (request: () => PrepareRequest | Promise<PrepareRequest>) => {
+    async (
+      request: () => PrepareRequest | Promise<PrepareRequest>,
+      sessionKeyOverride: string | null = null,
+    ) => {
       loadController.current?.abort()
       const controller = new AbortController()
       loadController.current = controller
@@ -112,6 +118,7 @@ function App() {
         const prepared = await prepare(preparedRequest, controller.signal)
         if (controller.signal.aborted) return
         loadSession(prepared)
+        setActiveSessionKey(sessionKeyOverride)
         setRenderEpoch((epoch) => epoch + 1)
         setSelection(null)
         setViewMode('after')
@@ -181,15 +188,22 @@ function App() {
       const source = sessionKeySource(key)
       const id = sessionKeyId(key)
       if (source === 'codex') {
-        void load(() => createCodexSessionRequest(id, sessions))
+        void load(() => createCodexSessionRequest(id, sessions), key)
         return
       }
       if (source === 'opencode' || source === null) {
-        void load(() => createOpencodeSessionRequest(id))
+        void load(() => createOpencodeSessionRequest(id), key)
       }
     },
     [load, sessions],
   )
+
+  const currentSessionKey = player.session
+    ? activeSessionKey ?? sessionKey(player.session)
+    : null
+  const currentSessionFavorite = currentSessionKey
+    ? favorites.has(currentSessionKey)
+    : false
 
   const replay = player.replay
   const focusTimeline = useMemo(
@@ -571,6 +585,8 @@ function App() {
           isTauri={isTauri}
           loading={loading}
           sessionsLoading={sessionsLoading}
+          favorites={favorites}
+          onToggleFavorite={toggleFavorite}
           onDemo={() => load(createDemoRequest)}
           onOpenFile={openFile}
           onSelectSession={openSession}
@@ -578,8 +594,32 @@ function App() {
         <div className="session-meta">
           {player.session ? (
             <>
-              <span className="session-title" data-testid="session-title">
-                {player.session.title}
+              <span className="session-heading">
+                {currentSessionKey ? (
+                  <button
+                    type="button"
+                    className={`session-heading-favorite${currentSessionFavorite ? ' active' : ''}`}
+                    aria-pressed={currentSessionFavorite}
+                    aria-label={
+                      currentSessionFavorite
+                        ? 'Убрать из избранного'
+                        : 'В избранное'
+                    }
+                    title={
+                      currentSessionFavorite
+                        ? 'Убрать из избранного'
+                        : 'В избранное'
+                    }
+                    onClick={() => toggleFavorite(currentSessionKey)}
+                  >
+                    <span aria-hidden="true">
+                      {currentSessionFavorite ? '★' : '☆'}
+                    </span>
+                  </button>
+                ) : null}
+                <span className="session-title" data-testid="session-title">
+                  {player.session.title}
+                </span>
               </span>
               <span className="session-source">
                 {sessionSourceLabel(player.session)}

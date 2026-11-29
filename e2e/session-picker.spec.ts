@@ -276,6 +276,35 @@ test('marks a session as favorite without opening it and persists the mark', asy
   await expect(reloaded.locator('.session-row')).toContainText('Session 1')
 })
 
+test('favorites an already open session from the header', async ({ page }) => {
+  await installTauriMock(page, codexSessions(3))
+  await page.goto('/')
+  await page.getByTestId('open-sessions').click()
+
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  await dialog.locator('.session-row', { hasText: 'Session 2' }).click()
+  await expect(page.getByTestId('session-title')).toHaveText('Session 2')
+
+  const headerFavorite = page.locator('.session-heading-favorite')
+  await expect(headerFavorite).toHaveAttribute('aria-pressed', 'false')
+  await headerFavorite.click()
+  await expect(headerFavorite).toHaveAttribute('aria-pressed', 'true')
+  await expect(headerFavorite).toHaveAttribute(
+    'aria-label',
+    'Убрать из избранного',
+  )
+
+  await page.getByTestId('open-sessions').click()
+  const reopened = page.getByRole('dialog', { name: 'Выбор сессии' })
+  const favoriteChip = reopened.locator('.session-chip', {
+    hasText: 'Избранное',
+  })
+  await expect(favoriteChip).toContainText('1')
+  await favoriteChip.click()
+  await expect(reopened.locator('.session-row')).toHaveCount(1)
+  await expect(reopened.locator('.session-row')).toContainText('Session 2')
+})
+
 test('filters by project, combines it with favorites and resets filters', async ({
   page,
 }) => {
@@ -284,14 +313,14 @@ test('filters by project, combines it with favorites and resets filters', async 
   await page.getByTestId('open-sessions').click()
 
   const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
-  const windowsProject = dialog.locator('.session-chip', {
-    hasText: 'C:/work/project',
-  })
-  await expect(windowsProject).toContainText('3')
+  const projectSelect = dialog.getByLabel('Фильтр по проекту')
   await expect(
-    dialog.locator('.session-chip', { hasText: '/home/user/project' }),
-  ).toContainText('3')
-  await windowsProject.click()
+    projectSelect.locator('option', { hasText: 'C:/work/project' }),
+  ).toContainText('(3)')
+  await expect(
+    projectSelect.locator('option', { hasText: '/home/user/project' }),
+  ).toContainText('(3)')
+  await projectSelect.selectOption('C:/work/project')
   await expect(dialog.locator('.session-modal-subtitle')).toHaveText(
     '3 из 6 сессий',
   )

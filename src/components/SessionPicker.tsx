@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionMeta } from '../core/model'
 import { sessionOptionKey } from '../core/sessionLoader'
-import { readFavorites, toggleFavorite, writeFavorites } from '../lib/favorites'
 import { formatRelative } from '../lib/format'
 import {
   ALL_PROJECTS,
-  NO_PROJECT,
   availableEnvironments,
   availableProjects,
   availableSources,
@@ -32,6 +30,8 @@ interface SessionPickerProps {
   isTauri: boolean
   loading: boolean
   sessionsLoading: boolean
+  favorites: ReadonlySet<string>
+  onToggleFavorite: (key: string) => void
   onDemo: () => void
   onOpenFile: () => void
   onSelectSession: (key: string) => void
@@ -102,6 +102,8 @@ export function SessionPicker({
   isTauri,
   loading,
   sessionsLoading,
+  favorites,
+  onToggleFavorite,
   onDemo,
   onOpenFile,
   onSelectSession,
@@ -115,7 +117,6 @@ export function SessionPicker({
   const [projectFilter, setProjectFilter] =
     useState<SessionProjectFilter>(ALL_PROJECTS)
   const [favoritesOnly, setFavoritesOnly] = useState(false)
-  const [favorites, setFavorites] = useState<Set<string>>(() => readFavorites())
   const [active, setActive] = useState(0)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(420)
@@ -172,10 +173,6 @@ export function SessionPicker({
   const toggleFavoritesOnly = () => {
     setFavoritesOnly((current) => !current)
     resetListing()
-  }
-
-  const toggleFavoriteFor = (key: string) => {
-    setFavorites((current) => toggleFavorite(current, key))
   }
 
   const resetFilters = () => {
@@ -432,10 +429,6 @@ export function SessionPicker({
                 : ''
             }`
           : `${visibleSessions.length} из ${listedTotal} сессий`
-
-  useEffect(() => {
-    writeFavorites(favorites)
-  }, [favorites])
 
   useEffect(() => {
     if (!open) return
@@ -736,33 +729,28 @@ export function SessionPicker({
               </div>
 
               {projects.length > 0 ? (
-                <div className="session-filter-row session-filter-row-scroll">
+                <div className="session-filter-row">
                   <span className="session-filter-label">Проект</span>
-                  <div
-                    className="session-filter-scroll"
-                    role="group"
+                  <select
+                    className="session-project-select"
                     aria-label="Фильтр по проекту"
+                    value={projectFilter}
+                    title={
+                      projectFilter === ALL_PROJECTS
+                        ? undefined
+                        : projectLabel(projectFilter)
+                    }
+                    onChange={(event) => chooseProject(event.target.value)}
                   >
-                    <button
-                      type="button"
-                      className={`session-chip${projectFilter === ALL_PROJECTS ? ' active' : ''}`}
-                      onClick={() => chooseProject(ALL_PROJECTS)}
-                    >
-                      Все проекты <span>{allProjectCount}</span>
-                    </button>
+                    <option value={ALL_PROJECTS}>
+                      Все проекты ({allProjectCount})
+                    </option>
                     {projects.map((project) => (
-                      <button
-                        key={project}
-                        type="button"
-                        className={`session-chip${projectFilter === project ? ' active' : ''}`}
-                        title={project === NO_PROJECT ? undefined : project}
-                        onClick={() => chooseProject(project)}
-                      >
-                        {projectLabel(project)}{' '}
-                        <span>{projectsCounts[project] ?? 0}</span>
-                      </button>
+                      <option key={project} value={project}>
+                        {projectLabel(project)} ({projectsCounts[project] ?? 0})
+                      </option>
                     ))}
-                  </div>
+                  </select>
                 </div>
               ) : null}
             </div>
@@ -842,7 +830,7 @@ export function SessionPicker({
                           onClick={(event) => {
                             event.preventDefault()
                             event.stopPropagation()
-                            toggleFavoriteFor(row.key)
+                            onToggleFavorite(row.key)
                           }}
                         >
                           <span aria-hidden="true">
