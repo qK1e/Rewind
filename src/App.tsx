@@ -56,6 +56,7 @@ import {
 import { usePlayer } from './hooks/usePlayer'
 import { useFavorites } from './hooks/useFavorites'
 import { sessionKey, sessionSourceLabel } from './lib/sessionList'
+import { STEP_END_EPSILON_MS } from './lib/timeline'
 
 const TerminalPanel = lazy(() =>
   import('./components/TerminalPanel').then((module) => ({ default: module.TerminalPanel })),
@@ -228,12 +229,29 @@ function App() {
       ? activeStepIndex(replay.steps, player.frontierTime)
       : -1
   const activeStep = replay && activeIndex >= 0 ? replay.steps[activeIndex] : null
-  const fraction = focusMode
+  const revealedFraction = focusMode
     ? (focusPoint?.fraction ?? 0)
     : activeStep
       ? revealFraction(activeStep, player.time)
       : 0
-  const chatTime = focusMode ? (focusPoint?.realTime ?? 0) : player.time
+  // Пошаговая остановка стоит на миллисекунду раньше границы, но блок уже
+  // раскрыт целиком: не показываем недопечатанный текст и бейдж «печатает…».
+  const realStepEnd = activeStep ? activeStep.startMs + activeStep.durationMs : null
+  const stepEnd = focusMode ? (focusPoint?.segment.focusEnd ?? null) : realStepEnd
+  const atStepEnd =
+    player.stepMode &&
+    !player.playing &&
+    stepEnd !== null &&
+    Math.abs(stepEnd - player.time) <= STEP_END_EPSILON_MS
+  const fraction = atStepEnd ? 1 : revealedFraction
+  // ChatPanel раскрывает текст по времени шага, поэтому на остановке передаём
+  // ему конец шага: иначе последний символ остаётся недопечатанным.
+  const chatTime =
+    atStepEnd && realStepEnd !== null
+      ? realStepEnd
+      : focusMode
+        ? (focusPoint?.realTime ?? 0)
+        : player.time
   const stepPosition = focusMode
     ? focusPoint
       ? { current: focusPoint.segmentIndex + 1, total: focusTimeline.segments.length }
@@ -527,10 +545,14 @@ function App() {
       if (!segment) return
 
       const shown = frontierIndex >= segment.realIndex
-      setTimeline(focusTimeline.totalMs, {
-        current: shown ? segment.focusEnd : segment.focusStart,
-        retro: segment.focusStart,
-      })
+      setTimeline(
+        focusTimeline.totalMs,
+        {
+          current: shown ? segment.focusEnd : segment.focusStart,
+          retro: segment.focusStart,
+        },
+        focusTimeline.segments.map((candidate) => candidate.focusEnd),
+      )
       setFocusEdits(true)
       bumpStepJump()
       return
@@ -672,6 +694,9 @@ function App() {
         focusAvailable={hasEdits}
         focusActive={focusMode}
         onToggleFocus={toggleFocusEdits}
+        stepMode={player.stepMode}
+        stepAvailable={Boolean(replay && replay.steps.length > 0)}
+        onToggleStep={player.toggleStepMode}
         onToggle={player.toggle}
         onRestart={player.restart}
         onSeek={player.seek}

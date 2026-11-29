@@ -1150,6 +1150,12 @@
   background: rgba(31, 111, 235, 0.12);
 }
 
+.step-toggle.is-active {
+  border-color: var(--accent-soft);
+  color: var(--accent);
+  background: rgba(31, 111, 235, 0.12);
+}
+
 .focus-toggle:disabled {
   opacity: 0.45;
   cursor: default;

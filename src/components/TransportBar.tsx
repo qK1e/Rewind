@@ -19,6 +19,9 @@ interface TransportBarProps {
   focusAvailable: boolean
   focusActive: boolean
   onToggleFocus: () => void
+  stepMode: boolean
+  stepAvailable: boolean
+  onToggleStep: () => void
   onToggle: () => void
   onRestart: () => void
   onSeek: (value: number) => void
@@ -47,6 +50,9 @@ export function TransportBar({
   focusAvailable,
   focusActive,
   onToggleFocus,
+  stepMode,
+  stepAvailable,
+  onToggleStep,
   onToggle,
   onRestart,
   onSeek,
@@ -182,6 +188,22 @@ export function TransportBar({
         data-testid="focus-edits"
       >
         Только правки
+      </button>
+
+      <button
+        type="button"
+        className={`focus-toggle step-toggle${stepMode ? ' is-active' : ''}`}
+        onClick={onToggleStep}
+        aria-pressed={stepMode}
+        disabled={disabled || !stepAvailable}
+        title={
+          stepAvailable
+            ? 'Останавливаться в конце каждого шага'
+            : 'В сессии нет шагов'
+        }
+        data-testid="step-mode"
+      >
+        Пошагово
       </button>
 
       <div className="speeds">
