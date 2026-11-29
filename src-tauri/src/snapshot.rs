@@ -1,6 +1,7 @@
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -132,15 +133,33 @@ pub(crate) fn resolve_snapshot_repo(
     })
 }
 
-fn git(git_dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = Command::new("git")
+/// У GUI-приложения дочерний консольный процесс открывает окно консоли, если его
+/// не подавить флагом `CREATE_NO_WINDOW`; иначе каждый вызов `git` мигает терминалом.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn git_command(git_dir: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
         .arg("--git-dir")
         .arg(git_dir)
         .arg("--no-pager")
         .arg("-c")
         .arg("core.quotepath=false")
-        .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+fn git(git_dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = git_command(git_dir)
+        .args(args)
         .output()
         .map_err(|error| format!("failed to run git: {error}"))?;
 
@@ -165,20 +184,165 @@ fn ensure_tree(git_dir: &Path, tree: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn blob_oid(git_dir: &Path, tree: &str, path: &str) -> Result<String, String> {
-    let output = git(git_dir, &["ls-tree", "-z", tree, "--", path])?;
-    let text = String::from_utf8_lossy(&output);
-    let record = text.split('\0').next().unwrap_or_default();
-    let meta = record.split('\t').next().unwrap_or_default();
-    meta.split_whitespace()
-        .nth(2)
-        .map(str::to_string)
-        .ok_or_else(|| format!("blob for {path} not found in tree {tree}"))
+/// Изменение файла в шаге вместе с oid блобов до и после.
+/// `git diff --raw` отдаёт oid сразу, поэтому отдельный `ls-tree` на каждый путь не нужен.
+struct SnapshotChange {
+    relative: String,
+    kind: &'static str,
+    before_oid: Option<String>,
+    after_oid: Option<String>,
 }
 
-fn read_blob(git_dir: &Path, tree: &str, path: &str) -> Result<Vec<u8>, String> {
-    let oid = blob_oid(git_dir, tree, path)?;
-    git(git_dir, &["cat-file", "blob", &oid])
+/// Читает список изменений шага одним вызовом `git diff`.
+fn snapshot_changes(
+    git_dir: &Path,
+    before_tree: &str,
+    after_tree: &str,
+) -> Result<Vec<SnapshotChange>, String> {
+    let output = git(
+        git_dir,
+        &[
+            "diff",
+            "--raw",
+            "--no-abbrev",
+            "-z",
+            "--no-renames",
+            before_tree,
+            after_tree,
+        ],
+    )?;
+
+    Ok(parse_raw_diff(&output))
+}
+
+/// Разбирает `git diff --raw -z`: заголовок `:<old_mode> <new_mode> <old_oid> <new_oid> <status>`
+/// и путь, оба поля с завершающим NUL.
+fn parse_raw_diff(output: &[u8]) -> Vec<SnapshotChange> {
+    let fields: Vec<&[u8]> = output
+        .split(|byte| *byte == 0)
+        .filter(|field| !field.is_empty())
+        .collect();
+
+    let mut changes = Vec::new();
+    let mut index = 0;
+    while index + 1 < fields.len() {
+        let header = String::from_utf8_lossy(fields[index]);
+        let relative = String::from_utf8_lossy(fields[index + 1]).to_string();
+        index += 2;
+
+        let mut parts = header.trim_start_matches(':').split(' ');
+        let _old_mode = parts.next();
+        let _new_mode = parts.next();
+        let old_oid = parts.next().unwrap_or_default();
+        let new_oid = parts.next().unwrap_or_default();
+        let status = parts.next().unwrap_or_default().chars().next().unwrap_or('M');
+
+        let kind = match status {
+            'A' => "create",
+            'D' => "delete",
+            _ => "modify",
+        };
+
+        changes.push(SnapshotChange {
+            relative,
+            kind,
+            before_oid: (status != 'A' && !old_oid.is_empty()).then(|| old_oid.to_string()),
+            after_oid: (status != 'D' && !new_oid.is_empty()).then(|| new_oid.to_string()),
+        });
+    }
+
+    changes
+}
+
+/// Читает блобы одним процессом `git cat-file --batch` в порядке `oids`.
+/// Отдельный запуск git на каждый файл на больших сессиях означал бы тысячи процессов.
+fn read_blobs(git_dir: &Path, oids: &[String]) -> Result<Vec<Vec<u8>>, String> {
+    if oids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut child = git_command(git_dir)
+        .arg("cat-file")
+        .arg("--batch")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("failed to run git: {error}"))?;
+
+    let mut input = String::new();
+    for oid in oids {
+        input.push_str(oid);
+        input.push('\n');
+    }
+
+    // stdin пишется отдельным потоком: большой ответ git заполняет пайп, и без
+    // читателя обе стороны ждут друг друга.
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "git cat-file stdin unavailable".to_string())?;
+    let writer = std::thread::spawn(move || {
+        let mut stdin = stdin;
+        stdin.write_all(input.as_bytes())
+    });
+
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("failed to run git: {error}"))?;
+    let written = writer
+        .join()
+        .map_err(|_| "git cat-file stdin thread panicked".to_string())?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "git cat-file --batch failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    written.map_err(|error| format!("failed to write to git cat-file: {error}"))?;
+
+    parse_batch_output(&output.stdout, oids.len())
+}
+
+/// Разбирает вывод `git cat-file --batch`: `<oid> blob <size>\n<content>\n` на объект.
+fn parse_batch_output(output: &[u8], count: usize) -> Result<Vec<Vec<u8>>, String> {
+    let mut blobs = Vec::with_capacity(count);
+    let mut cursor = 0;
+
+    for _ in 0..count {
+        let newline = output[cursor..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .ok_or_else(|| "git cat-file returned truncated output".to_string())?;
+        let header_end = cursor + newline;
+        let header = String::from_utf8_lossy(&output[cursor..header_end]).to_string();
+        cursor = header_end + 1;
+
+        let mut parts = header.split(' ');
+        let name = parts.next().unwrap_or_default();
+        let kind = parts.next().unwrap_or_default();
+        if kind == "missing" {
+            return Err(format!("snapshot object {name} not found"));
+        }
+        if kind != "blob" {
+            return Err(format!("snapshot object {name} is not a blob (got {kind})"));
+        }
+
+        let size: usize = parts
+            .next()
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| format!("git cat-file returned invalid size for {name}"))?;
+        let end = cursor + size;
+        if end > output.len() {
+            return Err(format!("git cat-file returned truncated blob {name}"));
+        }
+
+        blobs.push(output[cursor..end].to_vec());
+        cursor = end + 1;
+    }
+
+    Ok(blobs)
 }
 
 fn is_binary(bytes: &[u8]) -> bool {
@@ -200,50 +364,19 @@ pub(crate) fn snapshot_delta(
     before_tree: &str,
     after_tree: &str,
 ) -> Result<Vec<SnapshotFileDelta>, String> {
-    ensure_tree(git_dir, before_tree)?;
-    ensure_tree(git_dir, after_tree)?;
+    let changes = snapshot_changes(git_dir, before_tree, after_tree)?;
 
-    let output = git(
-        git_dir,
-        &[
-            "diff",
-            "--name-status",
-            "-z",
-            "--no-renames",
-            before_tree,
-            after_tree,
-        ],
-    )?;
+    let mut oids = Vec::with_capacity(changes.len() * 2);
+    for change in &changes {
+        oids.extend(change.before_oid.iter().cloned());
+        oids.extend(change.after_oid.iter().cloned());
+    }
+    let mut blobs = read_blobs(git_dir, &oids)?.into_iter();
 
-    let fields: Vec<String> = output
-        .split(|byte| *byte == 0)
-        .filter(|field| !field.is_empty())
-        .map(|field| String::from_utf8_lossy(field).to_string())
-        .collect();
-
-    let mut deltas = Vec::new();
-    let mut index = 0;
-    while index + 1 < fields.len() {
-        let status = fields[index].chars().next().unwrap_or('M');
-        let relative = fields[index + 1].clone();
-        index += 2;
-
-        let kind = match status {
-            'A' => "create",
-            'D' => "delete",
-            _ => "modify",
-        };
-
-        let before_bytes = if status == 'A' {
-            None
-        } else {
-            Some(read_blob(git_dir, before_tree, &relative)?)
-        };
-        let after_bytes = if status == 'D' {
-            None
-        } else {
-            Some(read_blob(git_dir, after_tree, &relative)?)
-        };
+    let mut deltas = Vec::with_capacity(changes.len());
+    for change in changes {
+        let before_bytes = change.before_oid.as_ref().and_then(|_| blobs.next());
+        let after_bytes = change.after_oid.as_ref().and_then(|_| blobs.next());
 
         let binary = before_bytes
             .iter()
@@ -251,17 +384,15 @@ pub(crate) fn snapshot_delta(
             .any(|bytes| is_binary(bytes));
 
         let before = before_bytes
-            .as_ref()
             .filter(|_| !binary)
-            .and_then(|bytes| String::from_utf8(bytes.clone()).ok());
+            .and_then(|bytes| String::from_utf8(bytes).ok());
         let after = after_bytes
-            .as_ref()
             .filter(|_| !binary)
-            .and_then(|bytes| String::from_utf8(bytes.clone()).ok());
+            .and_then(|bytes| String::from_utf8(bytes).ok());
 
         deltas.push(SnapshotFileDelta {
-            path: absolute_path(worktree, &relative),
-            kind: kind.to_string(),
+            path: absolute_path(worktree, &change.relative),
+            kind: change.kind.to_string(),
             before,
             after,
             binary,
@@ -715,5 +846,42 @@ mod tests {
         assert_eq!(value["before"], "old");
         assert_eq!(value["after"], "new");
         assert_eq!(value["binary"], false);
+    }
+
+    #[test]
+    fn parses_raw_diff_records() {
+        let modify = ":100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 M\0src/a.txt\0";
+        let create = ":000000 100644 0000000000000000000000000000000000000000 3333333333333333333333333333333333333333 A\0dir/b c.txt\0";
+        let delete = ":100644 000000 4444444444444444444444444444444444444444 0000000000000000000000000000000000000000 D\0старый.txt\0";
+
+        let changes = parse_raw_diff(format!("{modify}{create}{delete}").as_bytes());
+        assert_eq!(changes.len(), 3);
+
+        assert_eq!(changes[0].relative, "src/a.txt");
+        assert_eq!(changes[0].kind, "modify");
+        assert_eq!(changes[0].before_oid.as_deref(), Some("1111111111111111111111111111111111111111"));
+        assert_eq!(changes[0].after_oid.as_deref(), Some("2222222222222222222222222222222222222222"));
+
+        assert_eq!(changes[1].relative, "dir/b c.txt");
+        assert_eq!(changes[1].kind, "create");
+        assert_eq!(changes[1].before_oid, None);
+        assert_eq!(changes[1].after_oid.as_deref(), Some("3333333333333333333333333333333333333333"));
+
+        assert_eq!(changes[2].relative, "старый.txt");
+        assert_eq!(changes[2].kind, "delete");
+        assert_eq!(changes[2].before_oid.as_deref(), Some("4444444444444444444444444444444444444444"));
+        assert_eq!(changes[2].after_oid, None);
+    }
+
+    #[test]
+    fn parses_cat_file_batch_output() {
+        let output = b"aaaa blob 3\none\nbbbb blob 0\n\n";
+        let blobs = parse_batch_output(output, 2).unwrap();
+        assert_eq!(blobs, vec![b"one".to_vec(), Vec::new()]);
+
+        let missing = parse_batch_output(b"cccc missing\n", 1).unwrap_err();
+        assert!(missing.contains("not found"));
+
+        assert!(parse_batch_output(b"dddd blob 5\none", 1).is_err());
     }
 }
