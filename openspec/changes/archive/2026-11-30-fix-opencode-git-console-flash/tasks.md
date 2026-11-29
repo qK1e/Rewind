@@ -31,4 +31,4 @@
 - [x] 5.1 Обновить `README.md`: чтение шага двумя процессами git, `CREATE_NO_WINDOW`, число Rust-тестов.
 - [x] 5.2 Добавить delta-спеку `session-loading` и прогнать `openspec validate fix-opencode-git-console-flash --strict`.
 - [x] 5.3 Закоммитить изменение (`Add OpenSpec change for snapshot git console flashing`, `Stop showing git console windows when loading snapshots`, `Release v0.2.1`).
-- [ ] 5.4 Архивировать change через `openspec archive` после публикации релиза.
+- [x] 5.4 Архивировать change после публикации релиза.
