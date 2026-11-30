@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SessionEvent } from '../core/model'
+import { BlockFocusModal } from './BlockFocusModal'
+
+const actEnvironment = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+actEnvironment.IS_REACT_ACT_ENVIRONMENT = true
+
+const toolEvent: SessionEvent = {
+  id: 'tool-1',
+  ts: 0,
+  kind: 'tool',
+  callId: 'call-1',
+  status: 'completed',
+  tool: {
+    name: 'notebook_edit',
+    path: 'notebook.ipynb',
+    cellId: 'cell-1',
+    cellType: 'code',
+    editMode: 'replace',
+    oldSource: 'old value',
+    newSource: 'new value',
+  },
+  output: 'полный вывод инструмента',
+  agent: { threadId: 'thread-1', path: 'agent/worker' },
+}
+
+let container: HTMLDivElement
+let root: Root
+let trigger: HTMLButtonElement
+let mounted = true
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.append(container)
+  trigger = document.createElement('button')
+  trigger.textContent = 'Развернуть'
+  document.body.append(trigger)
+  root = createRoot(container)
+  mounted = true
+})
+
+afterEach(() => {
+  if (mounted) act(() => root.unmount())
+  container.remove()
+  trigger.remove()
+})
+
+function renderModal(onClose = vi.fn()): void {
+  act(() => {
+    root.render(<BlockFocusModal event={toolEvent} conflict={false} onClose={onClose} />)
+  })
+}
+
+describe('BlockFocusModal', () => {
+  it('shows the full tool block with metadata and cell diff', () => {
+    renderModal()
+
+    const dialog = container.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.getAttribute('aria-modal')).toBe('true')
+    expect(container.textContent).toContain('notebook')
+    expect(container.textContent).toContain('notebook.ipynb')
+    expect(container.textContent).toContain('agent/worker')
+    expect(container.textContent).toContain('полный вывод инструмента')
+    expect(container.textContent).toContain('old value')
+    expect(container.textContent).toContain('new value')
+  })
+
+  it('closes from the close button, Escape and the backdrop', () => {
+    const onClose = vi.fn()
+    renderModal(onClose)
+
+    const close = container.querySelector<HTMLButtonElement>('[data-testid="block-focus-close"]')
+    act(() => close!.click())
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(onClose).toHaveBeenCalledTimes(2)
+
+    const overlay = container.querySelector<HTMLElement>('[data-testid="block-focus-overlay"]')
+    act(() => {
+      overlay!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    })
+    expect(onClose).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not close when the click starts inside the dialog', () => {
+    const onClose = vi.fn()
+    renderModal(onClose)
+
+    const dialog = container.querySelector<HTMLElement>('[data-testid="block-focus-dialog"]')
+    act(() => {
+      dialog!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps focus inside the dialog while tabbing', () => {
+    renderModal()
+
+    const close = container.querySelector<HTMLButtonElement>('[data-testid="block-focus-close"]')
+    expect(document.activeElement).toBe(close)
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    })
+    expect(document.activeElement).toBe(close)
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }),
+      )
+    })
+    expect(document.activeElement).toBe(close)
+  })
+
+  it('returns focus to the trigger after closing', () => {
+    trigger.focus()
+    expect(document.activeElement).toBe(trigger)
+
+    renderModal()
+    act(() => root.unmount())
+    mounted = false
+
+    expect(document.activeElement).toBe(trigger)
+  })
+})

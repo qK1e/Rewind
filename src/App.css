@@ -1036,6 +1036,135 @@
   word-break: break-word;
 }
 
+.block-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.block-expand {
+  margin-left: auto;
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.block-expand:hover,
+.block-expand:focus-visible {
+  border-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.block-focus-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 6, 12, 0.72);
+}
+
+.block-focus-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+  background: #0d1119;
+  border: 1px solid #2b3648;
+  border-radius: 10px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+}
+
+.block-focus-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  background: #0e1219;
+}
+
+.block-focus-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.block-focus-close {
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.block-focus-close:hover,
+.block-focus-close:focus-visible {
+  border-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.block-focus-content {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.focus-block {
+  font-size: 15px;
+}
+
+.focus-block.bubble,
+.focus-block.tool-card {
+  padding: 14px 16px;
+}
+
+.focus-block.reasoning {
+  padding: 10px 14px;
+}
+
+.focus-block .tool-output {
+  max-height: none;
+  overflow: visible;
+  font-size: 13px;
+}
+
+.focus-block .tool-detail {
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .block-focus-overlay {
+    padding: 12px;
+  }
+
+  .block-focus-dialog {
+    max-height: calc(100vh - 24px);
+  }
+
+  .block-focus-content {
+    padding: 12px;
+  }
+
+  .focus-block {
+    font-size: 14px;
+  }
+}
+
 .center-column {
   display: flex;
   flex-direction: column;
