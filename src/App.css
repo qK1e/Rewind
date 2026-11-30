@@ -433,6 +433,28 @@
   font-size: 11px;
 }
 
+.session-export {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-export-status {
+  color: #7ee787;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.session-export-error {
+  max-width: 260px;
+  overflow: hidden;
+  color: #ff7b72;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .session-meta {
   margin-left: auto;
   display: flex;

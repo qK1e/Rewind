@@ -5,13 +5,78 @@ import {
   asString,
   isRecord,
   SESSION_FORMAT_VERSION,
+  type FileDeltaKind,
+  type FsDelta,
   type Session,
   type SessionEvent,
+  type SessionSource,
   type TextEdit,
   type TodoItem,
   type ToolCall,
+  type ToolPatch,
   type ToolStatus,
 } from '../model'
+
+const SESSION_SOURCES: SessionSource[] = ['opencode', 'codex', 'claude', 'generic']
+
+function coerceSource(value: unknown): SessionSource {
+  return SESSION_SOURCES.find((source) => source === value) ?? 'generic'
+}
+
+function coerceFileDeltaKind(value: unknown): FileDeltaKind {
+  return value === 'create' || value === 'delete' ? value : 'modify'
+}
+
+function coerceFsDeltas(value: unknown): FsDelta[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((delta) => {
+    if (!isRecord(delta)) return []
+    const eventId = asString(delta.eventId)
+    if (!eventId || !Array.isArray(delta.files)) return []
+
+    const files = delta.files.flatMap((file) => {
+      if (!isRecord(file)) return []
+      const path = asString(file.path)
+      if (!path) return []
+      return [
+        {
+          path,
+          kind: coerceFileDeltaKind(file.kind),
+          before: typeof file.before === 'string' ? file.before : null,
+          after: typeof file.after === 'string' ? file.after : null,
+          ...(file.binary === true ? { binary: true } : {}),
+        },
+      ]
+    })
+
+    return files.length > 0 ? [{ eventId, files }] : []
+  })
+}
+
+function coercePatchChanges(value: unknown): ToolPatch[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((change) => {
+    if (!isRecord(change)) return []
+    const path = asString(change.path)
+    if (!path) return []
+
+    const kind =
+      change.kind === 'create' || change.kind === 'modify' || change.kind === 'delete'
+        ? change.kind
+        : undefined
+    const movePath = asOptionalString(change.movePath)
+    const content = asOptionalString(change.content)
+    return [
+      {
+        path,
+        diff: asString(change.diff),
+        ...(kind ? { kind } : {}),
+        ...(movePath ? { movePath } : {}),
+        ...(content !== undefined ? { content } : {}),
+      },
+    ]
+  })
+}
 
 function coerceTodos(value: unknown): TodoItem[] {
   if (!Array.isArray(value)) return []
@@ -109,6 +174,8 @@ function coerceEvent(value: unknown, index: number): SessionEvent | null {
   }
 
   if (kind === 'tool') {
+    const patch = asOptionalString(value.patch)
+    const patchChanges = coercePatchChanges(value.patchChanges)
     return {
       kind,
       id,
@@ -119,6 +186,8 @@ function coerceEvent(value: unknown, index: number): SessionEvent | null {
       output: asOptionalString(value.output),
       isError: value.isError === true,
       durationMs: typeof value.durationMs === 'number' ? value.durationMs : undefined,
+      ...(patch !== undefined ? { patch } : {}),
+      ...(patchChanges.length > 0 ? { patchChanges } : {}),
     }
   }
 
@@ -143,16 +212,26 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
     firstUser && firstUser.kind === 'user_message'
       ? firstUser.text.split('\n')[0].slice(0, 80)
       : 'Imported session'
+  const fsDeltas = coerceFsDeltas(record.fsDeltas)
+  const reconstruction =
+    isRecord(record.reconstruction) && record.reconstruction.status === 'unavailable'
+      ? {
+          status: 'unavailable' as const,
+          reason: asOptionalString(record.reconstruction.reason),
+        }
+      : undefined
 
   return {
     version: SESSION_FORMAT_VERSION,
     id: asString(record.id, fallbackId),
-    source: 'generic',
+    source: coerceSource(record.source),
     title: asString(record.title, fallbackTitle),
     directory: asOptionalString(record.directory),
     createdAt: typeof record.createdAt === 'number' ? record.createdAt : events[0]?.ts,
     updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : events.at(-1)?.ts,
     events,
+    ...(fsDeltas.length > 0 ? { fsDeltas } : {}),
+    ...(reconstruction ? { reconstruction } : {}),
   }
 }
 
