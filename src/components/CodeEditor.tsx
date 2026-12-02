@@ -162,9 +162,12 @@ export function CodeEditor({ content, path, typing, changedLines }: CodeEditorPr
       return
     }
 
-    const position = Math.min(insertEnd(patch), content.length)
+    // Позиция прокрутки считается в координатах нового документа, поэтому её
+    // нельзя отправлять вместе с changes: CodeMirror маппит эффекты через
+    // changeset старого документа и падает, если вставка уходит за его конец.
+    view.dispatch({ changes: patch })
+    const position = Math.min(insertEnd(patch), view.state.doc.length)
     view.dispatch({
-      changes: patch,
       effects: EditorView.scrollIntoView(position, { y: 'nearest', yMargin: 24 }),
     })
   }, [content, typing])
