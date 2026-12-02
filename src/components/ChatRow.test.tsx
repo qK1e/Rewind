@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SessionEvent } from '../core/model'
+import { ChatRow } from './ChatRow'
+
+const actEnvironment = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+actEnvironment.IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+describe('ChatRow', () => {
+  it('opens the block without selecting the step', () => {
+    const event: SessionEvent = {
+      id: 'event-1',
+      ts: 0,
+      kind: 'user_message',
+      text: 'Покажи этот блок крупнее',
+    }
+    const onSelect = vi.fn()
+    const onExpand = vi.fn()
+
+    act(() => {
+      root.render(
+        <ChatRow
+          index={0}
+          event={event}
+          conflict={false}
+          isActive={false}
+          fraction={0.5}
+          onSelect={onSelect}
+          onExpand={onExpand}
+        />,
+      )
+    })
+
+    const button = container.querySelector<HTMLButtonElement>('[data-testid="block-expand"]')
+    expect(button).not.toBeNull()
+
+    act(() => {
+      button!.click()
+    })
+
+    expect(onExpand).toHaveBeenCalledWith(event, false)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+})

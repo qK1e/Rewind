@@ -4,6 +4,7 @@ import { isConsoleStep, revealFraction } from '../core/engine/replay'
 import type { SessionEvent } from '../core/model'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { windowRange } from '../lib/windowRange'
+import { BlockFocusModal } from './BlockFocusModal'
 import { ChatRow } from './ChatRow'
 
 const WINDOW_THRESHOLD = 150
@@ -32,6 +33,8 @@ interface ChatPanelProps {
   playing: boolean
   emptyHint?: string
   onStepSelect: (index: number) => void
+  onPause: () => void
+  onPlay: () => void
   stepJumpToken: number
   /** Меняется при открытии другой сессии: тогда следование начинается с низа. */
   resetToken?: number
@@ -53,6 +56,8 @@ export function ChatPanel({
   playing,
   emptyHint = 'Нажмите Play, чтобы начать.',
   onStepSelect,
+  onPause,
+  onPlay,
   stepJumpToken,
   resetToken,
   newSteps = 0,
@@ -71,6 +76,11 @@ export function ChatPanel({
   )
   const [viewportHeight, setViewportHeight] = useState(0)
   const [scrollTop, setScrollTop] = useState(0)
+  const [focusedBlock, setFocusedBlock] = useState<{
+    event: SessionEvent
+    conflict: boolean
+  } | null>(null)
+  const wasPlayingRef = useRef(false)
 
   const rowsRef = useRef(rows)
   const activeIndexRef = useRef(activeIndex)
@@ -112,6 +122,24 @@ export function ChatPanel({
     outputStickRef.current = false
     onStepSelectRef.current(index)
   }, [])
+
+  const handleExpand = useCallback(
+    (event: SessionEvent, conflict: boolean) => {
+      if (focusedBlock) return
+      wasPlayingRef.current = playing
+      if (playing) onPause()
+      setFocusedBlock({ event, conflict })
+    },
+    [focusedBlock, playing, onPause],
+  )
+
+  const closeFocus = useCallback(() => {
+    setFocusedBlock(null)
+    if (wasPlayingRef.current) {
+      wasPlayingRef.current = false
+      onPlay()
+    }
+  }, [onPlay])
 
   const handleMeasure = useCallback(
     (id: string, index: number, height: number, element: HTMLElement) => {
@@ -266,6 +294,14 @@ export function ChatPanel({
     syncStick()
   }, [stepJumpToken, rowOffset])
 
+  const focusModal = focusedBlock ? (
+    <BlockFocusModal
+      event={focusedBlock.event}
+      conflict={focusedBlock.conflict}
+      onClose={closeFocus}
+    />
+  ) : null
+
   if (count <= 0) {
     return (
       <div className="chat-panel">
@@ -283,6 +319,7 @@ export function ChatPanel({
           ) : null}
         </div>
         <p className="empty-hint">{emptyHint}</p>
+        {focusModal}
       </div>
     )
   }
@@ -307,6 +344,7 @@ export function ChatPanel({
         isActive={isActive}
         fraction={fraction}
         onSelect={handleStepSelect}
+        onExpand={handleExpand}
         onMeasure={range ? handleMeasure : undefined}
         outputRef={isActive ? outputRef : undefined}
         onOutputScroll={isActive ? handleOutputScroll : undefined}
@@ -361,6 +399,7 @@ export function ChatPanel({
           Array.from({ length: count }, (_, position) => renderRow(position))
         )}
       </div>
+      {focusModal}
     </div>
   )
 }

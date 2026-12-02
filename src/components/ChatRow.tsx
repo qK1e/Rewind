@@ -1,9 +1,7 @@
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import type { SessionEvent } from '../core/model'
-import { revealText } from '../core/engine/typing'
-import { buildUnifiedDiff } from '../lib/diff'
-import { describeTool } from '../lib/toolInfo'
+import { BlockContent } from './BlockContent'
 
 export interface ChatRowProps {
   index: number
@@ -14,6 +12,7 @@ export interface ChatRowProps {
   isActive: boolean
   fraction: number
   onSelect: (index: number) => void
+  onExpand?: (event: SessionEvent, conflict: boolean) => void
   onMeasure?: (id: string, index: number, height: number, element: HTMLElement) => void
   outputRef?: RefObject<HTMLPreElement | null>
   onOutputScroll?: () => void
@@ -27,6 +26,7 @@ export const ChatRow = memo(function ChatRow({
   isActive,
   fraction,
   onSelect,
+  onExpand,
   onMeasure,
   outputRef,
   onOutputScroll,
@@ -35,27 +35,22 @@ export const ChatRow = memo(function ChatRow({
 
   useLayoutEffect(() => {
     if (!onMeasure) return
-    const element = rowRef.current
-    if (!element) return
+    const row = rowRef.current
+    if (!row) return
     const report = () => {
       onMeasure(
         event.id,
         measureIndex ?? index,
-        element.getBoundingClientRect().height,
-        element,
+        row.getBoundingClientRect().height,
+        row,
       )
     }
     report()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(report)
-    observer.observe(element)
+    observer.observe(row)
     return () => observer.disconnect()
   }, [event.id, index, measureIndex, onMeasure])
-
-  const toolInfo = useMemo(
-    () => (event.kind === 'tool' ? describeTool(event.tool, event.patchChanges) : null),
-    [event],
-  )
 
   const agent = event.agent?.path ?? null
   const clickableClass = isActive ? '' : ' is-clickable'
@@ -64,6 +59,7 @@ export const ChatRow = memo(function ChatRow({
   const baseClass = `${activeClass}${clickableClass}${subagentClass}`
   const selectStep = isActive ? undefined : () => onSelect(index)
   const selectTitle = isActive ? undefined : 'Перейти к шагу'
+  const expand = onExpand ? () => onExpand(event, conflict) : undefined
 
   if (event.kind === 'user_message') {
     return (
@@ -74,9 +70,12 @@ export const ChatRow = memo(function ChatRow({
         title={selectTitle}
         data-step-index={index}
       >
-        <span className="bubble-label">{agent ? 'Задача' : 'Вы'}</span>
-        {agent ? <span className="agent-badge">{agent}</span> : null}
-        <p>{revealText(event.text, fraction)}</p>
+        <BlockContent
+          event={event}
+          conflict={conflict}
+          fraction={fraction}
+          onExpand={expand}
+        />
       </div>
     )
   }
@@ -90,9 +89,12 @@ export const ChatRow = memo(function ChatRow({
         title={selectTitle}
         data-step-index={index}
       >
-        <span className="bubble-label">Агент</span>
-        {agent ? <span className="agent-badge">{agent}</span> : null}
-        <p>{revealText(event.text, fraction)}</p>
+        <BlockContent
+          event={event}
+          conflict={conflict}
+          fraction={fraction}
+          onExpand={expand}
+        />
       </div>
     )
   }
@@ -106,29 +108,15 @@ export const ChatRow = memo(function ChatRow({
         title={selectTitle}
         data-step-index={index}
       >
-        <span className="reasoning-label">размышление</span>
-        {agent ? <span className="agent-badge">{agent}</span> : null}
-        <p>{revealText(event.text, fraction)}</p>
+        <BlockContent
+          event={event}
+          conflict={conflict}
+          fraction={fraction}
+          onExpand={expand}
+        />
       </div>
     )
   }
-
-  if (event.kind !== 'tool') return null
-
-  const info = toolInfo!
-  const output = event.output ? revealText(event.output, fraction) : ''
-  const cellDiff =
-    event.tool.name === 'notebook_edit' &&
-    (event.tool.oldSource !== undefined || event.tool.newSource !== undefined)
-      ? revealText(
-          buildUnifiedDiff(
-            `${event.tool.path}#${event.tool.cellId ?? 'cell'}`,
-            event.tool.oldSource ?? '',
-            event.tool.newSource ?? '',
-          ),
-          fraction,
-        )
-      : ''
 
   return (
     <div
@@ -138,27 +126,14 @@ export const ChatRow = memo(function ChatRow({
       title={selectTitle}
       data-step-index={index}
     >
-      <div className="tool-head">
-        <span className="tool-label">{info.label}</span>
-        {agent ? <span className="agent-badge">{agent}</span> : null}
-        <span className="tool-target" title={info.target}>
-          {info.target}
-        </span>
-        <span className={`status ${event.status}${conflict ? ' conflict' : ''}`}>
-          {conflict ? 'конфликт' : event.status}
-        </span>
-      </div>
-      {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
-      {cellDiff ? <pre className="tool-output tool-cell-diff">{cellDiff}</pre> : null}
-      {output ? (
-        <pre
-          className="tool-output"
-          ref={isActive ? outputRef : undefined}
-          onScroll={isActive ? onOutputScroll : undefined}
-        >
-          {output}
-        </pre>
-      ) : null}
+      <BlockContent
+        event={event}
+        conflict={conflict}
+        fraction={fraction}
+        onExpand={expand}
+        outputRef={isActive ? outputRef : undefined}
+        onOutputScroll={isActive ? onOutputScroll : undefined}
+      />
     </div>
   )
 })

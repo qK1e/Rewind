@@ -888,6 +888,8 @@ function App() {
           playing={player.playing}
           emptyHint={focusMode ? 'В сессии нет правок.' : 'Нажмите Play, чтобы начать.'}
           onStepSelect={selectStep}
+          onPause={player.pause}
+          onPlay={player.play}
           stepJumpToken={stepJumpToken}
           resetToken={renderEpoch}
           newSteps={player.newSteps}
