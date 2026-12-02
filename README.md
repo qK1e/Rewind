@@ -124,6 +124,7 @@ src/core/live/        live-источники, tail-парсер, инкреме
 src/components/       диалог, редактор, diff, терминал, дерево, таймлайн
 src/hooks/usePlayer.ts  состояние воспроизведения
 e2e/                  Playwright-сценарии
+e2e/desktop/          desktop-профиль WebdriverIO + tauri-driver
 ```
 
 Контракт `fsDeltas` не зависит от источника: opencode заполняет его из git-снапшотов, Codex — из патчей, Claude Code — из структурированных результатов инструментов. Ядро и интерфейс не знают, откуда пришли изменения.
@@ -145,11 +146,16 @@ e2e/                  Playwright-сценарии
 ```bash
 npm test            # unit, Vitest
 npm run test:e2e    # Playwright, нужен установленный Edge
+npm run test:e2e:desktop  # собранное Tauri-приложение через tauri-driver
 npm run typecheck
 npm run lint
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
+
+Desktop-профиль проверяет реальные `invoke`-команды Rust-слоя на временной
+SQLite, git-снапшотах и JSONL: требования, установка `tauri-driver`/`msedgedriver`,
+изоляция данных и ограничения описаны в [docs/DESKTOP_E2E.md](docs/DESKTOP_E2E.md).
 
 Локальный эквивалент CI:
 
@@ -171,6 +177,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - [GLOSSARY.md](GLOSSARY.md) — единый словарь терминов проекта.
 - [openspec/specs](openspec/specs) — спецификации поведения по возможностям.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — открытые задачи после MVP.
+- [docs/DESKTOP_E2E.md](docs/DESKTOP_E2E.md) — desktop e2e на собранном приложении.
 - [docs/RELEASING.md](docs/RELEASING.md) — сборка, подпись и релиз.
 
 ## Бэклог
