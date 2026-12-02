@@ -18,10 +18,21 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://127.0.0.1:1420',
-    reuseExistingServer: true,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: 'npm run dev',
+      url: 'http://127.0.0.1:1420',
+      reuseExistingServer: true,
+      timeout: 60_000,
+      env: {
+        VITE_SHARE_BASE_URL: 'http://127.0.0.1:8088',
+      },
+    },
+    {
+      command: 'node e2e/start-share-server.mjs',
+      url: 'http://127.0.0.1:8088/healthz',
+      reuseExistingServer: true,
+      timeout: 120_000,
+    },
+  ],
 })

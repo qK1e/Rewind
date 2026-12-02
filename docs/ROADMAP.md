@@ -2,7 +2,7 @@
 
 После MVP оставшиеся задачи разбиты на отдельные OpenSpec-changes. Каждый change описывает одну связную область, чтобы его можно было спроектировать, реализовать и заархивировать независимо.
 
-Сейчас у большинства changes готов только `proposal.md`. У `add-session-export` уже есть спецификация, дизайн, задачи и реализация; остальные артефакты появятся при переходе к соответствующему change.
+Сейчас у большинства changes готов только `proposal.md`. У `add-session-export`, `add-desktop-e2e` и `share-session-via-web-link` уже есть спецификация, дизайн, задачи и реализация; остальные артефакты появятся при переходе к соответствующему change.
 
 ## Данные и корректность
 
@@ -26,6 +26,7 @@
 | [render-markdown-messages](../openspec/changes/render-markdown-messages/proposal.md) | Markdown в сообщениях ассистента |
 | [add-session-search](../openspec/changes/add-session-search/proposal.md) | Поиск по диалогу и содержимому файлов |
 | [add-session-export](../openspec/changes/add-session-export/proposal.md) | Экспорт и шеринг сессии в `session.v1` |
+| [share-session-via-web-link](../openspec/changes/share-session-via-web-link/proposal.md) | Публикация сессии по ссылке и веб-просмотр в режиме только для чтения |
 
 ## Релиз и качество
 

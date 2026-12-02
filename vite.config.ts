@@ -16,6 +16,12 @@ export default defineConfig({
     hmr: host
       ? { protocol: 'ws', host, port: 1421 }
       : undefined,
+    proxy: {
+      '/api': {
+        target: process.env.VITE_SHARE_DEV_PROXY || 'http://127.0.0.1:8088',
+        changeOrigin: false,
+      },
+    },
     watch: {
       ignored: ['**/src-tauri/**', '**/openspec/**', '**/test-results/**'],
     },

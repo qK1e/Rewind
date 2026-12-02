@@ -34,6 +34,7 @@ interface TransportBarProps {
   liveActive: boolean
   liveStatus: LiveStatus
   liveMessage?: string | null
+  liveVisible?: boolean
   newSteps: number
   onToggleLive: () => void
   onSeekToNew: () => void
@@ -80,6 +81,7 @@ export function TransportBar({
   liveActive,
   liveStatus,
   liveMessage,
+  liveVisible = true,
   newSteps,
   onToggleLive,
   onSeekToNew,
@@ -229,46 +231,48 @@ export function TransportBar({
         Пошагово
       </button>
 
-      <div className="live-controls" role="group" aria-label="Живое слежение">
-        <button
-          type="button"
-          className={`live-toggle${liveActive ? ' is-active' : ''}`}
-          onClick={onToggleLive}
-          aria-pressed={liveActive}
-          disabled={!liveAvailable}
-          title={
-            liveAvailable
-              ? liveActive
-                ? 'Выключить слежение за источником'
-                : 'Следить за новыми шагами сессии'
-              : 'Источник не поддерживает живое слежение'
-          }
-          data-testid="live-toggle"
-        >
-          <span className={`live-dot live-${liveStatus}`} aria-hidden="true" />
-          Live
-        </button>
-        {liveStatus !== 'off' ? (
-          <span
-            className={`live-status live-${liveStatus}`}
-            data-testid="live-status"
-            title={liveMessage ?? undefined}
-          >
-            {LIVE_LABELS[liveStatus]}
-          </span>
-        ) : null}
-        {newSteps > 0 ? (
+      {liveVisible ? (
+        <div className="live-controls" role="group" aria-label="Живое слежение">
           <button
             type="button"
-            className="live-new-steps"
-            onClick={onSeekToNew}
-            data-testid="live-new-steps"
-            title="Перейти к новым шагам"
+            className={`live-toggle${liveActive ? ' is-active' : ''}`}
+            onClick={onToggleLive}
+            aria-pressed={liveActive}
+            disabled={!liveAvailable}
+            title={
+              liveAvailable
+                ? liveActive
+                  ? 'Выключить слежение за источником'
+                  : 'Следить за новыми шагами сессии'
+                : 'Источник не поддерживает живое слежение'
+            }
+            data-testid="live-toggle"
           >
-            +{newSteps}
+            <span className={`live-dot live-${liveStatus}`} aria-hidden="true" />
+            Live
           </button>
-        ) : null}
-      </div>
+          {liveStatus !== 'off' ? (
+            <span
+              className={`live-status live-${liveStatus}`}
+              data-testid="live-status"
+              title={liveMessage ?? undefined}
+            >
+              {LIVE_LABELS[liveStatus]}
+            </span>
+          ) : null}
+          {newSteps > 0 ? (
+            <button
+              type="button"
+              className="live-new-steps"
+              onClick={onSeekToNew}
+              data-testid="live-new-steps"
+              title="Перейти к новым шагам"
+            >
+              +{newSteps}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="speeds">
         {SPEEDS.map((value) => (

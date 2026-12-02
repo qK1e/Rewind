@@ -38,3 +38,7 @@ playwright-report
 blob-report
 .last-run.json
 
+# Share service data written by a local run
+share/data
+.e2e-share-data
+

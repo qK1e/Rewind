@@ -1,0 +1,23 @@
+services:
+  share:
+    build:
+      context: ..
+      dockerfile: share/Dockerfile
+      args:
+        VITE_SHARE_BASE_URL: ${SHARE_PUBLIC_URL:-http://localhost:8080}
+    ports:
+      - "8080:8080"
+    environment:
+      SHARE_PUBLIC_URL: ${SHARE_PUBLIC_URL:-http://localhost:8080}
+      SHARE_UPLOAD_TOKEN: ${SHARE_UPLOAD_TOKEN:-}
+      SHARE_ALLOWED_ORIGINS: ${SHARE_ALLOWED_ORIGINS:-http://tauri.localhost,tauri://localhost,http://127.0.0.1:1420,http://localhost:1420}
+      SHARE_MAX_BYTES: ${SHARE_MAX_BYTES:-26214400}
+      SHARE_DEFAULT_TTL_DAYS: ${SHARE_DEFAULT_TTL_DAYS:-7}
+      SHARE_RATE_LIMIT: ${SHARE_RATE_LIMIT:-10}
+      SHARE_TRUST_PROXY: ${SHARE_TRUST_PROXY:-false}
+    volumes:
+      - rewind-share-data:/data
+    restart: unless-stopped
+
+volumes:
+  rewind-share-data:

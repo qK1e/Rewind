@@ -10,6 +10,8 @@ import {
 } from './components/FileHistoryControls'
 import { FileTree } from './components/FileTree'
 import { SessionPicker } from './components/SessionPicker'
+import { ShareSessionButton } from './components/ShareSessionButton'
+import { ShareViewerStatus } from './components/ShareViewerStatus'
 import { TransportBar } from './components/TransportBar'
 import { UpdateBanner } from './components/UpdateBanner'
 import {
@@ -30,7 +32,7 @@ import type { SessionMeta } from './core/model'
 import { isContentKnown, resolveDisplayPath } from './lib/codePanel'
 import { buildUnifiedDiff, changedLineNumbers, unifiedDiffStats } from './lib/diff'
 import { isAbortError, prepare } from './core/pipeline/client'
-import type { PrepareRequest } from './core/pipeline/protocol'
+import type { PrepareRequest, PreparedSession } from './core/pipeline/protocol'
 import {
   buildFocusTimeline,
   changeIndices,
@@ -67,6 +69,7 @@ import { createLiveClient, type LiveClient } from './core/pipeline/liveClient'
 import { usePlayer } from './hooks/usePlayer'
 import { useFavorites } from './hooks/useFavorites'
 import { useAppUpdate } from './hooks/useAppUpdate'
+import { useSharedSession } from './hooks/useSharedSession'
 import { sessionKey, sessionSourceLabel } from './lib/sessionList'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
 
@@ -96,10 +99,24 @@ function findLastBashIndex(replay: Replay | null, activeIndex: number): number {
   return -1
 }
 
-function App() {
+function formatShareExpiry(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString('ru-RU', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function App({ shareId = null }: { shareId?: string | null }) {
   const player = usePlayer()
   const { loadSession } = player
-  const { favorites, toggleFavorite } = useFavorites()
+  const shareMode = Boolean(shareId)
+  const shared = useSharedSession(shareId ?? null)
+  const { favorites, toggleFavorite } = useFavorites(!shareMode)
   const appUpdate = useAppUpdate()
   const isTauri = isTauriRuntime()
   const [sessions, setSessions] = useState<SessionMeta[]>([])
@@ -190,10 +207,12 @@ function App() {
     [loadSession, stopLive],
   )
 
+  const appliedShareRef = useRef<PreparedSession | null>(null)
+  const shareExpiresAt = shared.state.kind === 'ready' ? shared.state.expiresAt : null
+
   useEffect(() => {
     if (!isTauri) return
-    const loadSessions = async () => {
-      try {
+    const loadSessions = async () => {      try {
         const [opencode, codex] = await Promise.allSettled([
           listOpencodeSessions(),
           listCodexSessions(),
@@ -214,6 +233,7 @@ function App() {
   }, [isTauri])
 
   useEffect(() => {
+    if (shareId) return
     if (demoRequested.current) return
     const demo = new URLSearchParams(window.location.search).get('demo')
     if (demo === null) return
@@ -229,7 +249,7 @@ function App() {
               : createDemoRequest,
       )
     })
-  }, [load])
+  }, [load, shareId])
 
   const openFile = useCallback(async () => {
     const path = await pickSessionFile()
@@ -605,6 +625,17 @@ function App() {
   const nextSessionChange = findChangeIndex(sessionChanges, activeIndex, 1)
 
   const { pause, seekActive, seekStep, seekRetro, toggle, setTimeline } = player
+
+  useEffect(() => {
+    if (!shareMode || shared.state.kind !== 'ready') return
+    if (appliedShareRef.current === shared.state.prepared) return
+    appliedShareRef.current = shared.state.prepared
+    loadSession(shared.state.prepared)
+    // Страница просмотра открывается на первом шаге: play нажимает зритель.
+    pause()
+    setActiveSessionKey(null)
+    setRenderEpoch((epoch) => epoch + 1)
+  }, [shareMode, shared.state, loadSession, pause])
   const [stepJumpToken, setStepJumpToken] = useState(0)
 
   // Сжатый таймлайн правок должен учитывать live-обновления: новые правки
@@ -763,34 +794,59 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [replay, moveStep, toggle, toggleFocusEdits])
 
+  if (shareMode && (!player.session || shared.state.kind !== 'ready')) {
+    return (
+      <div className="app">
+        <header className="app-header">
+          <div className="brand">
+            Rewind <span className="version">MVP</span>
+          </div>
+          <span className="viewer-badge">публичная ссылка</span>
+        </header>
+        <main className="viewer-screen">
+          <ShareViewerStatus state={shared.state} onRetry={shared.retry} />
+        </main>
+      </div>
+    )
+  }
+
   return (
     <div className="app">
       <header className="app-header">
         <div className="brand">
           Rewind <span className="version">MVP</span>
         </div>
-        <SessionPicker
-          sessions={sessions}
-          isTauri={isTauri}
-          loading={loading}
-          sessionsLoading={sessionsLoading}
-          favorites={favorites}
-          onToggleFavorite={toggleFavorite}
-          onDemo={() => load(createDemoRequest)}
-          onOpenFile={openFile}
-          onSelectSession={openSession}
-        />
-        {isTauri && player.session ? (
+        {shareMode ? <span className="viewer-badge">публичная ссылка</span> : null}
+        {!shareMode ? (
+          <SessionPicker
+            sessions={sessions}
+            isTauri={isTauri}
+            loading={loading}
+            sessionsLoading={sessionsLoading}
+            favorites={favorites}
+            onToggleFavorite={toggleFavorite}
+            onDemo={() => load(createDemoRequest)}
+            onOpenFile={openFile}
+            onSelectSession={openSession}
+          />
+        ) : null}
+        {isTauri && player.session && !shareMode ? (
           <ExportSessionButton
             key={currentSessionKey ?? player.session.id}
             session={player.session}
+          />
+        ) : null}
+        {player.session && !shareMode ? (
+          <ShareSessionButton
+            session={player.session}
+            stepCount={replay?.steps.length}
           />
         ) : null}
         <div className="session-meta">
           {player.session ? (
             <>
               <span className="session-heading">
-                {currentSessionKey ? (
+                {currentSessionKey && !shareMode ? (
                   <button
                     type="button"
                     className={`session-heading-favorite${currentSessionFavorite ? ' active' : ''}`}
@@ -820,6 +876,11 @@ function App() {
                 {sessionSourceLabel(player.session)}
                 {player.session.directory ? ` · ${player.session.directory}` : ''}
               </span>
+              {shareMode && shareExpiresAt ? (
+                <span className="session-source" data-testid="share-viewer-expiry">
+                  Ссылка действует до {formatShareExpiry(shareExpiresAt)}
+                </span>
+              ) : null}
             </>
           ) : (
             <span className="session-source">сессия не загружена</span>
@@ -844,7 +905,7 @@ function App() {
         ) : null}
       </header>
 
-      <UpdateBanner update={appUpdate} />
+      {shareMode ? null : <UpdateBanner update={appUpdate} />}
 
       <TransportBar
         time={player.time}
@@ -873,6 +934,7 @@ function App() {
         liveActive={liveActive}
         liveStatus={liveStatus}
         liveMessage={liveMessage}
+        liveVisible={!shareMode}
         newSteps={player.newSteps}
         onToggleLive={() => void toggleLive()}
         onSeekToNew={player.seekToNew}
@@ -953,7 +1015,7 @@ function App() {
             activePath={activeFile}
             onSelect={(path) => setSelection({ path, autoPath })}
           />
-          {!player.session ? (
+          {!player.session && !shareMode ? (
             <div className="onboarding">
               <h2>Воспроизведите сессию агента</h2>
               <p>

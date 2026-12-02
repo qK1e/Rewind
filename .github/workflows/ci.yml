@@ -53,6 +53,46 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Install share dependencies
+        run: npm ci --prefix share
+
+      - name: Share service typecheck
+        run: npm --prefix share run typecheck
+
+      - name: Share service tests
+        run: npm --prefix share test
+
+      - name: Share service build
+        run: npm --prefix share run build
+
+      - name: Share service smoke
+        shell: pwsh
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP 'rewind-share-ci'
+          $env:SHARE_DATA_DIR = $data
+          $env:SHARE_STATIC_DIR = (Resolve-Path dist).Path
+          $env:SHARE_PORT = '8087'
+          $env:SHARE_PUBLIC_URL = 'http://127.0.0.1:8087'
+          $process = Start-Process node -ArgumentList 'share/dist/index.js' -PassThru -NoNewWindow
+          try {
+            Start-Sleep -Seconds 2
+            $health = Invoke-RestMethod 'http://127.0.0.1:8087/healthz'
+            if ($health.status -ne 'ok') { throw 'healthz failed' }
+
+            $page = Invoke-WebRequest "http://127.0.0.1:8087/s/$('a' * 22)" -UseBasicParsing
+            if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'id="root"') {
+              throw 'viewer page is not served'
+            }
+
+            $body = '{"session":{"version":1,"source":"generic","title":"ci","events":[]},"ttlDays":7}'
+            $publish = Invoke-RestMethod 'http://127.0.0.1:8087/api/shares' -Method Post -ContentType 'application/json' -Body $body
+            $viewer = Invoke-WebRequest $publish.url -UseBasicParsing
+            if ($viewer.StatusCode -ne 200) { throw 'published viewer is not served' }
+            Write-Host "share smoke ok: $($publish.url)"
+          } finally {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+          }
+
       - name: E2E tests
         run: npm run test:e2e
 
