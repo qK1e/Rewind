@@ -14,6 +14,9 @@ permissions:
 jobs:
   checks:
     runs-on: windows-latest
+    env:
+      # msedgedriver тянет бинарь с устаревшего CDN; job'у checks драйвер не нужен.
+      EDGECHROMIUMDRIVER_SKIP_DOWNLOAD: 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -63,3 +66,74 @@ jobs:
 
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  desktop-e2e:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          # Бандл npm-пакета msedgedriver тянется со старого azureedge-хоста
+          # и может отставать от системного Edge. Драйвер ставится ниже явно.
+          EDGECHROMIUMDRIVER_SKIP_DOWNLOAD: 'true'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Cache tauri-driver
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/tauri-driver.exe
+          key: tauri-driver-${{ runner.os }}-2.2.0
+
+      - name: Install tauri-driver
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:USERPROFILE\.cargo\bin\tauri-driver.exe")) {
+            cargo install tauri-driver --locked
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Install matching msedgedriver
+        shell: pwsh
+        run: |
+          $edgePath = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edgePath)) {
+            Write-Warning 'Системный Microsoft Edge не найден: desktop-профиль пропустится.'
+            exit 0
+          }
+          $edgeVersion = (Get-Item $edgePath).VersionInfo.ProductVersion
+          Write-Host "System Edge: $edgeVersion"
+          $env:EDGECHROMIUMDRIVER_CDNURL = 'https://msedgedriver.microsoft.com/'
+          $env:EDGECHROMIUMDRIVER_VERSION = $edgeVersion
+          node node_modules/msedgedriver/install.js
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning 'Не удалось поставить msedgedriver: desktop-профиль пропустится явно.'
+          }
+
+      - name: Desktop e2e
+        run: npm run test:e2e:desktop
+
+      - name: Upload desktop e2e artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-e2e-artifacts
+          path: e2e/desktop/.artifacts
+          if-no-files-found: ignore
