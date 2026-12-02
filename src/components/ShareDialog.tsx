@@ -404,6 +404,9 @@ export function ShareDialog({
                   type="url"
                   value={baseUrl}
                   placeholder="https://share.example.com"
+                  className={configState.kind === 'error' ? 'is-invalid' : undefined}
+                  aria-invalid={configState.kind === 'error'}
+                  aria-describedby="share-config-status"
                   onChange={(event) => setBaseUrl(event.target.value)}
                   onBlur={() => {
                     if (normalizedBaseUrl !== null && normalizedBaseUrl !== checkedBaseUrl) {
@@ -416,10 +419,25 @@ export function ShareDialog({
                   type="button"
                   className="ghost-button"
                   onClick={handleCheckServer}
+                  disabled={configState.kind === 'loading'}
                   data-testid="share-check-server"
                 >
-                  Проверить
+                  {configState.kind === 'loading' ? 'Проверяем…' : 'Проверить'}
                 </button>
+              </span>
+              <span
+                id="share-config-status"
+                className={`share-config share-config-${configState.kind}`}
+                data-testid="share-config-status"
+                role={configState.kind === 'error' ? 'alert' : 'status'}
+                aria-live="polite"
+              >
+                {configState.kind === 'loading' ? 'Проверяем сервер…' : null}
+                {configState.kind === 'ready' ? 'Сервер доступен' : null}
+                {configState.kind === 'idle' ? 'Укажите адрес share-сервера' : null}
+                {configState.kind === 'error'
+                  ? `Сервер недоступен: ${configState.message}`
+                  : null}
               </span>
             </label>
 
@@ -433,13 +451,6 @@ export function ShareDialog({
                 data-testid="share-upload-token"
               />
             </label>
-
-            <p className="share-config" data-testid="share-config-status">
-              {configState.kind === 'loading' ? 'Проверяем сервер…' : null}
-              {configState.kind === 'ready' ? 'Сервер доступен' : null}
-              {configState.kind === 'idle' ? 'Укажите адрес share-сервера' : null}
-              {configState.kind === 'error' ? `Сервер недоступен: ${configState.message}` : null}
-            </p>
 
             <label className="share-confirm">
               <input

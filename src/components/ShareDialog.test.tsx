@@ -215,6 +215,9 @@ describe('ShareDialog', () => {
     await flush()
 
     expect(element('share-config-status').textContent).toContain('Сервер недоступен')
+    expect(element('share-config-status').getAttribute('role')).toBe('alert')
+    expect(element('share-config-status').className).toContain('share-config-error')
+    expect(element<HTMLInputElement>('share-base-url').getAttribute('aria-invalid')).toBe('true')
     act(() => element<HTMLInputElement>('share-confirm').click())
     expect(element<HTMLButtonElement>('share-publish').disabled).toBe(true)
   })
