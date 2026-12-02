@@ -47,6 +47,13 @@ Tests: 1 passed, 1 total
 const snapshotFile = `export const counterSnapshot = 'Count is 1'
 `
 
+const legacyCounter = `export const legacyCounter = 'Count is 0'
+export const legacyLabel = 'Counter legacy'
+`
+
+const legacyConfig = `export const legacyConfig = { enabled: false }
+`
+
 export const analysisBefore = '# Counter analysis\n\nUses a fixed increment.'
 export const analysisAfter = '# Counter analysis\n\nThe step prop doubles increments.'
 
@@ -402,6 +409,205 @@ export function Counter({ step = 1 }: CounterProps) {`,
       message: {
         role: 'assistant',
         content: [{ type: 'text', text: 'Counter now accepts a step prop and the test passes.' }],
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a10',
+      timestamp: at(30),
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'The legacy directory is no longer imported; I will stage a copy and then clean it up.' },
+          {
+            type: 'tool_use',
+            id: 'cd-write-legacy',
+            name: 'Write',
+            input: { file_path: 'src/legacy/Counter.legacy.tsx', content: legacyCounter },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r9',
+      timestamp: at(31),
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'cd-write-legacy', content: 'File created.' }],
+      },
+      toolUseResult: {
+        type: 'create',
+        filePath: `${cwd}/src/legacy/Counter.legacy.tsx`,
+        content: legacyCounter,
+        originalFile: null,
+        structuredPatch: [],
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a11',
+      timestamp: at(32),
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'cd-write-legacy-config',
+            name: 'Write',
+            input: { file_path: 'src/legacy/config.ts', content: legacyConfig },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r10',
+      timestamp: at(33),
+      message: {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'cd-write-legacy-config', content: 'File created.' },
+        ],
+      },
+      toolUseResult: {
+        type: 'create',
+        filePath: `${cwd}/src/legacy/config.ts`,
+        content: legacyConfig,
+        originalFile: null,
+        structuredPatch: [],
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a12',
+      timestamp: at(34),
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'cd-rm-legacy',
+            name: 'Bash',
+            input: {
+              command: 'rm -rf src/legacy',
+              description: 'Remove the legacy directory',
+            },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r11',
+      timestamp: at(35),
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'cd-rm-legacy', content: '' }],
+      },
+      toolUseResult: { stdout: '', stderr: '', interrupted: false },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a13',
+      timestamp: at(37),
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Keeping a copy of the component under a renamed export.' },
+          {
+            type: 'tool_use',
+            id: 'cd-cp',
+            name: 'Bash',
+            input: {
+              command: 'cp src/Counter.tsx src/CounterCopy.tsx',
+              description: 'Copy the component',
+            },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r12',
+      timestamp: at(38),
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'cd-cp', content: '' }],
+      },
+      toolUseResult: { stdout: '', stderr: '', interrupted: false },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a14',
+      timestamp: at(40),
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'cd-sed',
+            name: 'Bash',
+            input: {
+              command: "sed -i 's/Counter/CounterCopy/g' src/CounterCopy.tsx",
+              description: 'Rename the copied component',
+            },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r13',
+      timestamp: at(41),
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'cd-sed', content: '' }],
+      },
+      toolUseResult: { stdout: '', stderr: '', interrupted: false },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a15',
+      timestamp: at(43),
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'A legacy test still loads the snapshot, so I will bring it back.' },
+          {
+            type: 'tool_use',
+            id: 'cd-restore',
+            name: 'Bash',
+            input: {
+              command: 'git restore src/Counter.snapshot.tsx',
+              description: 'Restore the snapshot',
+            },
+          },
+        ],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'cd-r14',
+      timestamp: at(44),
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'cd-restore', content: '' }],
+      },
+      toolUseResult: { stdout: '', stderr: '', interrupted: false },
+    },
+    {
+      type: 'assistant',
+      uuid: 'cd-a16',
+      timestamp: at(46),
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'text',
+            text: 'Counter now accepts a step prop, the copy is renamed, and the legacy directory is gone.',
+          },
+        ],
       },
     },
   ]

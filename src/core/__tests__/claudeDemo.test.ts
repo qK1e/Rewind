@@ -15,6 +15,12 @@ describe('Claude demo session', () => {
       'modify',
       'create',
       'delete',
+      'create',
+      'create',
+      'delete',
+      'create',
+      'modify',
+      'create',
     ])
   })
 
@@ -29,11 +35,23 @@ describe('Claude demo session', () => {
 
   it('contains all edit kinds in change navigation', () => {
     const changed = sessionChangeIndices(replay.steps)
-    expect(changed).toHaveLength(5)
+    expect(changed).toHaveLength(11)
     const names = changed.map((index) => replay.steps[index].event).flatMap((event) =>
       event.kind === 'tool' ? [event.tool.name] : [],
     )
-    expect(names).toEqual(['edit_file', 'multi_edit', 'write_file', 'bash', 'notebook_edit'])
+    expect(names).toEqual([
+      'edit_file',
+      'multi_edit',
+      'write_file',
+      'bash',
+      'notebook_edit',
+      'write_file',
+      'write_file',
+      'bash',
+      'bash',
+      'bash',
+      'bash',
+    ])
   })
 
   it('removes the snapshot deleted from Bash', () => {
@@ -44,7 +62,54 @@ describe('Claude demo session', () => {
       path: 'C:/work/claude-demo/src/Counter.snapshot.tsx',
       kind: 'delete',
     })
-    expect(finalFiles.has('C:/work/claude-demo/src/Counter.snapshot.tsx')).toBe(false)
+  })
+
+  it('removes the legacy directory recursively', () => {
+    const legacy = replay.steps.find(
+      (step) => step.event.kind === 'tool' && step.event.callId === 'cd-rm-legacy',
+    )
+    expect(legacy?.fsDelta?.files.map((file) => file.path).sort()).toEqual([
+      'C:/work/claude-demo/src/legacy/Counter.legacy.tsx',
+      'C:/work/claude-demo/src/legacy/config.ts',
+    ])
+    expect(finalFiles.has('C:/work/claude-demo/src/legacy/Counter.legacy.tsx')).toBe(false)
+    expect(finalFiles.has('C:/work/claude-demo/src/legacy/config.ts')).toBe(false)
+  })
+
+  it('copies and renames the component with cp and sed', () => {
+    const copy = replay.steps.find(
+      (step) => step.event.kind === 'tool' && step.event.callId === 'cd-cp',
+    )
+    expect(copy?.fsDelta?.files[0]).toMatchObject({
+      path: 'C:/work/claude-demo/src/CounterCopy.tsx',
+      kind: 'create',
+    })
+
+    const sed = replay.steps.find(
+      (step) => step.event.kind === 'tool' && step.event.callId === 'cd-sed',
+    )
+    expect(sed?.fsDelta?.files[0]).toMatchObject({
+      path: 'C:/work/claude-demo/src/CounterCopy.tsx',
+      kind: 'modify',
+    })
+
+    const copied = finalFiles.get('C:/work/claude-demo/src/CounterCopy.tsx') ?? ''
+    expect(copied).toContain('export function CounterCopy({ step = 1 }: CounterCopyProps)')
+    expect(copied).not.toContain('export function Counter(')
+  })
+
+  it('restores the deleted snapshot with git restore', () => {
+    const restore = replay.steps.find(
+      (step) => step.event.kind === 'tool' && step.event.callId === 'cd-restore',
+    )
+    expect(restore?.fsDelta?.files[0]).toMatchObject({
+      path: 'C:/work/claude-demo/src/Counter.snapshot.tsx',
+      kind: 'create',
+      after: "export const counterSnapshot = 'Count is 1'\n",
+    })
+    expect(finalFiles.get('C:/work/claude-demo/src/Counter.snapshot.tsx')).toBe(
+      "export const counterSnapshot = 'Count is 1'\n",
+    )
   })
 
   it('keeps the NotebookEdit cell sources', () => {
