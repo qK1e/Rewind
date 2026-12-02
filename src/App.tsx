@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import './App.css'
 import { ChatPanel } from './components/ChatPanel'
 import { CodeViewer } from './components/CodeViewer'
+import { ExportSessionButton } from './components/ExportSessionButton'
 import {
   FileHistoryControls,
   type ChangePosition,
@@ -779,6 +780,12 @@ function App() {
           onOpenFile={openFile}
           onSelectSession={openSession}
         />
+        {isTauri && player.session ? (
+          <ExportSessionButton
+            key={currentSessionKey ?? player.session.id}
+            session={player.session}
+          />
+        ) : null}
         <div className="session-meta">
           {player.session ? (
             <>
