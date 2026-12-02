@@ -7,6 +7,7 @@
 - [x] 1.3 Добавить unit-тесты для извлечения секции changelog, проверки версии и переименования `[Unreleased]`, подключив `scripts/**/*.test.mjs` в `vitest.config.ts`; проверить прохождение `npm test`
 - [x] 1.4 Выполнить `npm run release:prepare -- 1.0.0`; проверить, что `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` и `src-tauri/Cargo.lock` содержат 1.0.0, секция 1.0.0 присутствует один раз, `[Unreleased]` пуста, а git-тег и коммит не созданы
 - [x] 1.5 Выполнить `npm run release:check` и `npm run release:notes`; проверить успешный код возврата и непустые заметки с версией 1.0.0 без секции `[Unreleased]`
+- [x] 1.6 Добавить `AGENTS.md` с обязательным правилом обновлять changelog для пользовательских изменений; проверить, что команды и формат совпадают с `docs/RELEASING.md`
 
 ## 2. CI и релизный workflow
 

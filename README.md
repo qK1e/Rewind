@@ -182,6 +182,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## Документация
 
 - [GLOSSARY.md](GLOSSARY.md) — единый словарь терминов проекта.
+- [AGENTS.md](AGENTS.md) — правила для агентов, включая обязательное обновление changelog.
 - [CHANGELOG.md](CHANGELOG.md) — история изменений по версиям.
 - [openspec/specs](openspec/specs) — спецификации поведения по возможностям.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — открытые задачи.
