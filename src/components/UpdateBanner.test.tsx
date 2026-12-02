@@ -15,6 +15,7 @@ function fakeState(overrides: Partial<AppUpdateState> = {}): AppUpdateState {
   return {
     status: 'available',
     version: '0.2.0',
+    notes: null,
     progress: null,
     error: null,
     install: vi.fn(),
@@ -64,6 +65,34 @@ describe('UpdateBanner', () => {
 
     act(() => installButton?.click())
     expect(update.install).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows release notes on demand without starting installation', () => {
+    const update = fakeState({
+      notes: '## [0.3.0] - 2026-12-10\n\n### Added\n\n- Новая функция.',
+    })
+    renderBanner(update)
+
+    const toggle = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Что нового',
+    )
+    expect(toggle).not.toBeUndefined()
+
+    act(() => toggle?.click())
+    expect(container.textContent).toContain('Новая функция.')
+    expect(update.install).not.toHaveBeenCalled()
+
+    act(() => toggle?.click())
+    expect(container.querySelector('[data-testid="update-notes"]')).toBeNull()
+  })
+
+  it('does not render an empty notes block', () => {
+    renderBanner(fakeState())
+
+    const toggle = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Что нового',
+    )
+    expect(toggle).toBeUndefined()
   })
 
   it('shows download progress and hides actions while downloading', () => {

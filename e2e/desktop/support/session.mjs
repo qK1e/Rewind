@@ -9,6 +9,13 @@ export function testId(value) {
 
 export async function waitForApp() {
   await expect($(testId('open-sessions'))).toBeDisplayed({ wait: APP_READY_TIMEOUT })
+
+  // Первый запуск desktop-профиля может показать одноразовый «Что нового».
+  const closeWhatsNew = await $(testId('whats-new-close'))
+  if (await closeWhatsNew.isExisting()) {
+    await closeWhatsNew.click()
+    await closeWhatsNew.waitForExist({ reverse: true, timeout: 5_000 })
+  }
 }
 
 export async function reloadApp() {

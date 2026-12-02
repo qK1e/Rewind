@@ -1,4 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from '@playwright/test'
+
+const pkg = JSON.parse(
+  readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
+) as { version: string }
 
 export default defineConfig({
   testDir: './e2e',
@@ -17,6 +22,18 @@ export default defineConfig({
     viewport: { width: 1400, height: 900 },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    // Обычные сценарии не должны упираться в одноразовый диалог «Что нового».
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: 'http://127.0.0.1:1420',
+          localStorage: [
+            { name: 'rewind.lastSeenVersion.v1', value: pkg.version },
+          ],
+        },
+      ],
+    },
   },
   webServer: {
     command: 'npm run dev',

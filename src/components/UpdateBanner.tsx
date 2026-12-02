@@ -1,4 +1,7 @@
+import { useState } from 'react'
 import type { AppUpdateState } from '../hooks/useAppUpdate'
+import { parseChangelog } from '../lib/changelog'
+import { ChangelogView } from './ChangelogView'
 
 interface UpdateBannerProps {
   update: AppUpdateState
@@ -6,14 +9,17 @@ interface UpdateBannerProps {
 
 /**
  * Ненавязчивое уведомление о доступном обновлении. Установка начинается только
- * по явному нажатию, а закрытие не мешает работе на текущей версии.
+ * по явному нажатию, а закрытие не мешает работе на текущей версии. Заметки
+ * к новой версии показываются по запросу и не запускают загрузку.
  */
 export function UpdateBanner({ update }: UpdateBannerProps) {
-  const { status, version, progress, error, install, dismiss, retry } = update
+  const { status, version, notes, progress, error, install, dismiss, retry } = update
+  const [showNotes, setShowNotes] = useState(false)
 
   if (status === 'idle' || status === 'dismissed') return null
 
   const actionable = status === 'available' || status === 'error'
+  const hasNotes = Boolean(notes) && actionable
 
   return (
     <div
@@ -39,6 +45,16 @@ export function UpdateBanner({ update }: UpdateBannerProps) {
         ) : null}
       </div>
       <div className="update-banner-actions">
+        {hasNotes ? (
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => setShowNotes((current) => !current)}
+            aria-expanded={showNotes}
+          >
+            {showNotes ? 'Скрыть изменения' : 'Что нового'}
+          </button>
+        ) : null}
         {actionable ? (
           <button
             type="button"
@@ -60,6 +76,11 @@ export function UpdateBanner({ update }: UpdateBannerProps) {
           </button>
         ) : null}
       </div>
+      {hasNotes && showNotes ? (
+        <div className="update-banner-notes" data-testid="update-notes">
+          <ChangelogView entries={parseChangelog(notes ?? '')} />
+        </div>
+      ) : null}
       {status === 'downloading' ? (
         <div className="update-banner-progress" aria-hidden="true">
           <div style={{ width: `${progress ?? 0}%` }} />

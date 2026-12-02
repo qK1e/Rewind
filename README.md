@@ -60,7 +60,14 @@ Claude Code проверен на синтетическом транскрип�
 - Live-режим: индикатор слежения, дочитывание только новых данных, счётчик `+N` и сохранение позиции.
 - Экспорт открытой сессии в JSON `session.v1` через системный диалог; файл открывается в Rewind повторно с тем же таймлайном и состоянием файлов.
 - Горячие клавиши: `space` — play/pause, `←`/`→` — шаг, `F` — режим правок.
-- Автопроверка обновлений и установка по нажатию.
+
+### Обновления и changelog
+
+- Автопроверка обновлений при запуске и установка по нажатию.
+- Баннер обновления показывает заметки к новой версии до установки.
+- После перезапуска приложение один раз показывает «Что нового» за все пропущенные версии.
+- Текущая версия видна в шапке, а «О программе» показывает полную историю изменений.
+- Changelog встроен в приложение и открывается без сети; сеть по-прежнему нужна только для проверки обновлений.
 
 ### Большие сессии
 
@@ -166,17 +173,19 @@ npm run test:e2e
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-Сейчас в проекте 326 unit-тестов, 71 Playwright e2e и 41 Rust-тест. GitHub Actions на `windows-latest` выполняет проверку версий, `typecheck`, `lint`, unit-тесты, сборку фронтенда, e2e на системном Edge и `cargo test`.
+Сейчас в проекте 414 unit-тестов, 77 Playwright e2e и 41 Rust-тест. GitHub Actions на `windows-latest` проверяет версии и changelog, выполняет `typecheck`, `lint`, unit-тесты, сборку фронтенда, e2e на системном Edge и `cargo test`.
 
 ## Релиз
 
-Установщики собираются локально командой `npm run release:build`, а публикуются пушем тега `vX.Y.Z`. Сборка, подпись Authenticode, ключи Tauri updater и секреты GitHub Actions описаны в [docs/RELEASING.md](docs/RELEASING.md).
+Установщики собираются локально командой `npm run release:build`, а публикуются пушем тега `vX.Y.Z`. Заметки к релизу берутся из [CHANGELOG.md](CHANGELOG.md) и попадают в `latest.json`, откуда приложение показывает их в баннере и в «Что нового». Сборка, подпись Authenticode, ключи Tauri updater и секреты GitHub Actions описаны в [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Документация
 
 - [GLOSSARY.md](GLOSSARY.md) — единый словарь терминов проекта.
+- [AGENTS.md](AGENTS.md) — правила для агентов, включая обязательное обновление changelog.
+- [CHANGELOG.md](CHANGELOG.md) — история изменений по версиям.
 - [openspec/specs](openspec/specs) — спецификации поведения по возможностям.
-- [docs/ROADMAP.md](docs/ROADMAP.md) — открытые задачи после MVP.
+- [docs/ROADMAP.md](docs/ROADMAP.md) — открытые задачи.
 - [docs/DESKTOP_E2E.md](docs/DESKTOP_E2E.md) — desktop e2e на собранном приложении.
 - [docs/RELEASING.md](docs/RELEASING.md) — сборка, подпись и релиз.
 

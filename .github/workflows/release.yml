@@ -21,21 +21,24 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Check version consistency
+      - name: Check version and changelog
+        run: npm run release:check
+
+      - name: Prepare release notes
+        id: notes
         shell: pwsh
         run: |
-          $tagVersion = "${{ github.ref_name }}".TrimStart("v")
-          $packageVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $tauriVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ($tagVersion -ne $packageVersion) {
-            Write-Error "Tag is v$tagVersion, but package.json is $packageVersion"
+          node scripts/release.mjs notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $notes = [string](Get-Content release-notes.md -Raw -Encoding utf8)
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            Write-Error "release-notes.md is empty"
             exit 1
           }
-          if ($packageVersion -ne $tauriVersion) {
-            Write-Error "Version mismatch: package.json is $packageVersion, src-tauri/tauri.conf.json is $tauriVersion"
-            exit 1
-          }
-          Write-Host "Version $packageVersion is consistent"
+          "body<<__REWIND_NOTES__" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $notes | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "__REWIND_NOTES__" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Prepared release notes for ${{ github.ref_name }}"
 
       - name: Require updater signing key
         shell: pwsh
@@ -119,11 +122,30 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Rewind ${{ github.ref_name }}"
-          releaseBody: "Черновой релиз Rewind ${{ github.ref_name }}. Проверьте установщики MSI и NSIS, подписи и контрольные суммы перед публикацией. Обновление появится у установленных копий только после публикации этого релиза.${{ steps.certificate.outputs.signed == 'false' && ' Установщики не подписаны: сертификат Authenticode не настроен.' || '' }}"
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
           uploadUpdaterJson: true
           args: --target x86_64-pc-windows-msvc ${{ steps.certificate.outputs.args }}
+
+      - name: Add draft warning to release body
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notes = [string](Get-Content release-notes.md -Raw -Encoding utf8)
+          $warning = @(
+            "---"
+            ""
+            "Черновой релиз Rewind ${{ github.ref_name }}. Проверьте установщики MSI и NSIS, подписи и контрольные суммы перед публикацией. Обновление появится у установленных копий только после публикации этого релиза."
+          ) -join "`n"
+          if ("${{ steps.certificate.outputs.signed }}" -eq "false") {
+            $warning += "`n`nУстановщики не подписаны: сертификат Authenticode не настроен."
+          }
+          $body = "$notes`n`n$warning`n"
+          Set-Content -Path release-body.md -Value $body -Encoding utf8 -NoNewline
+          gh release edit "${{ github.ref_name }}" --draft --notes-file release-body.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify release artifacts
         shell: pwsh
@@ -159,6 +181,18 @@ jobs:
             exit 1
           }
           Write-Host "latest.json contains windows-x86_64 with a signature"
+
+          $expectedNotes = ([string](Get-Content release-notes.md -Raw -Encoding utf8)).Trim() -replace "`r`n", "`n"
+          $actualNotes = "$($manifest.notes)".Trim() -replace "`r`n", "`n"
+          if ([string]::IsNullOrWhiteSpace($actualNotes)) {
+            Write-Error "latest.json has empty notes"
+            exit 1
+          }
+          if ($actualNotes -ne $expectedNotes) {
+            Write-Error "latest.json notes do not match CHANGELOG.md"
+            exit 1
+          }
+          Write-Host "latest.json notes match CHANGELOG.md"
 
           $releaseAssets = gh release view "${{ github.ref_name }}" --json assets --jq ".assets[].name"
           if ($releaseAssets -notcontains "latest.json") {
