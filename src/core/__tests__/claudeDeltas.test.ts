@@ -290,6 +290,234 @@ describe('Claude Bash reconstruction', () => {
     })
   })
 
+  it('copies a known file into a new file', () => {
+    const records = [
+      claudeUser('cp create'),
+      claudeToolUse('write-1', 'Write', { file_path: 'src/a.ts', content: 'export const a = 1\n' }),
+      claudeToolResult('write-1', {
+        type: 'create',
+        content: 'export const a = 1\n',
+        originalFile: null,
+      }),
+      ...bash('cp-1', 'cp src/a.ts src/b.ts', { stdout: '', stderr: '', interrupted: false }),
+    ]
+
+    const { deltas } = build(records)
+    expect(deltas).toHaveLength(2)
+    expect(deltas[1].files[0]).toEqual({
+      path: '/work/app/src/b.ts',
+      kind: 'create',
+      before: null,
+      after: 'export const a = 1\n',
+    })
+  })
+
+  it('overwrites a known copy target', () => {
+    const records = [
+      claudeUser('cp modify'),
+      claudeToolUse('write-1', 'Write', { file_path: 'src/a.ts', content: 'new\n' }),
+      claudeToolResult('write-1', { type: 'create', content: 'new\n', originalFile: null }),
+      claudeToolUse('write-2', 'Write', { file_path: 'src/b.ts', content: 'old\n' }),
+      claudeToolResult('write-2', { type: 'create', content: 'old\n', originalFile: null }),
+      ...bash('cp-1', 'cp -f src/a.ts src/b.ts', { stdout: '', stderr: '', interrupted: false }),
+    ]
+
+    const { deltas } = build(records)
+    expect(deltas).toHaveLength(3)
+    expect(deltas[2].files[0]).toEqual({
+      path: '/work/app/src/b.ts',
+      kind: 'modify',
+      before: 'old\n',
+      after: 'new\n',
+    })
+  })
+
+  it('skips copies with an unknown source or a directory target', () => {
+    expect(
+      build([
+        claudeUser('cp unknown source'),
+        ...bash('cp-1', 'cp build/a.ts src/b.ts', { stdout: '', stderr: '', interrupted: false }),
+      ]).deltas,
+    ).toEqual([])
+
+    const directory = build([
+      claudeUser('cp into directory'),
+      claudeToolUse('write-1', 'Write', { file_path: 'src/a.ts', content: 'a\n' }),
+      claudeToolResult('write-1', { type: 'create', content: 'a\n', originalFile: null }),
+      claudeToolUse('write-2', 'Write', { file_path: 'src/dir/x.ts', content: 'x\n' }),
+      claudeToolResult('write-2', { type: 'create', content: 'x\n', originalFile: null }),
+      ...bash('cp-1', 'cp src/a.ts src/dir', { stdout: '', stderr: '', interrupted: false }),
+    ])
+    expect(directory.deltas).toHaveLength(2)
+  })
+
+  it('applies a sed substitution to a known file', () => {
+    const global = build([
+      claudeUser('sed global'),
+      claudeToolUse('write-1', 'Write', { file_path: 'notes.txt', content: 'foo foo\ntail\n' }),
+      claudeToolResult('write-1', {
+        type: 'create',
+        content: 'foo foo\ntail\n',
+        originalFile: null,
+      }),
+      ...bash('sed-1', "sed -i 's/foo/bar/g' notes.txt", { stdout: '' }),
+    ])
+    expect(global.deltas).toHaveLength(2)
+    expect(global.deltas[1].files[0]).toEqual({
+      path: '/work/app/notes.txt',
+      kind: 'modify',
+      before: 'foo foo\ntail\n',
+      after: 'bar bar\ntail\n',
+    })
+
+    const first = build([
+      claudeUser('sed first'),
+      claudeToolUse('write-1', 'Write', { file_path: 'notes.txt', content: 'foo foo\n' }),
+      claudeToolResult('write-1', { type: 'create', content: 'foo foo\n', originalFile: null }),
+      ...bash('sed-1', "sed -i 's/foo/bar/' notes.txt", { stdout: '' }),
+    ])
+    expect(first.deltas[1].files[0]).toMatchObject({
+      kind: 'modify',
+      before: 'foo foo\n',
+      after: 'bar foo\n',
+    })
+  })
+
+  it('skips sed when nothing matches or the file is unknown', () => {
+    const missing = build([
+      claudeUser('sed missing'),
+      claudeToolUse('write-1', 'Write', { file_path: 'notes.txt', content: 'foo\n' }),
+      claudeToolResult('write-1', { type: 'create', content: 'foo\n', originalFile: null }),
+      ...bash('sed-1', "sed -i 's/absent/value/g' notes.txt", { stdout: '' }),
+    ])
+    expect(missing.deltas).toHaveLength(1)
+    expect(missing.deltas[0].files[0].after).toBe('foo\n')
+
+    expect(
+      build([
+        claudeUser('sed unknown'),
+        ...bash('sed-1', "sed -i 's/a/b/g' src/app.ts", { stdout: '' }),
+      ]).deltas,
+    ).toEqual([])
+  })
+
+  it('deletes every known file under a recursive target', () => {
+    const records = [
+      claudeUser('recursive rm'),
+      claudeToolUse('write-1', 'Write', { file_path: 'src/a.ts', content: 'a\n' }),
+      claudeToolResult('write-1', { type: 'create', content: 'a\n', originalFile: null }),
+      claudeToolUse('write-2', 'Write', { file_path: 'src/lib/b.ts', content: 'b\n' }),
+      claudeToolResult('write-2', { type: 'create', content: 'b\n', originalFile: null }),
+      claudeToolUse('write-3', 'Write', { file_path: 'src2/c.ts', content: 'c\n' }),
+      claudeToolResult('write-3', { type: 'create', content: 'c\n', originalFile: null }),
+      ...bash('rm-1', 'rm -rf src', { stdout: '', stderr: '', interrupted: false }),
+    ]
+
+    const { deltas } = build(records)
+    expect(deltas).toHaveLength(4)
+    expect(deltas[3].files).toEqual([
+      { path: '/work/app/src/a.ts', kind: 'delete', before: 'a\n', after: null },
+      { path: '/work/app/src/lib/b.ts', kind: 'delete', before: 'b\n', after: null },
+    ])
+  })
+
+  it('skips a recursive delete without known files', () => {
+    const records = [
+      claudeUser('recursive rm unknown'),
+      ...bash('rm-1', 'rm -r vendor', { stdout: '', stderr: '', interrupted: false }),
+    ]
+    expect(build(records).deltas).toEqual([])
+  })
+
+  it('restores an edited file to its session baseline', () => {
+    const records = [
+      claudeUser('restore modified'),
+      claudeToolUse('read-1', 'Read', { file_path: 'src/a.ts' }),
+      claudeToolResult('read-1', claudeReadResult('one\n')),
+      claudeToolUse('edit-1', 'Edit', {
+        file_path: 'src/a.ts',
+        old_string: 'one',
+        new_string: 'two',
+      }),
+      claudeToolResult('edit-1', {
+        originalFile: 'one\n',
+        oldString: 'one',
+        newString: 'two',
+        replaceAll: false,
+        userModified: false,
+      }),
+      ...bash('restore-1', 'git restore src/a.ts', { stdout: '', interrupted: false }),
+    ]
+
+    const { deltas } = build(records)
+    expect(deltas).toHaveLength(2)
+    expect(deltas[1].files[0]).toEqual({
+      path: '/work/app/src/a.ts',
+      kind: 'modify',
+      before: 'two\n',
+      after: 'one\n',
+    })
+  })
+
+  it('restores a deleted file as a created file', () => {
+    const records = [
+      claudeUser('restore deleted'),
+      claudeToolUse('read-1', 'Read', { file_path: 'src/a.ts' }),
+      claudeToolResult('read-1', claudeReadResult('one\n')),
+      ...bash('rm-1', 'rm src/a.ts', { stdout: '', stderr: '', interrupted: false }),
+      ...bash('restore-1', 'git checkout -- src/a.ts', { stdout: '', interrupted: false }),
+    ]
+
+    const { deltas } = build(records)
+    expect(deltas).toHaveLength(2)
+    expect(deltas[1].files[0]).toEqual({
+      path: '/work/app/src/a.ts',
+      kind: 'create',
+      before: null,
+      after: 'one\n',
+    })
+  })
+
+  it('keeps the first known baseline after later reads', () => {
+    const records = [
+      claudeUser('restore baseline'),
+      claudeToolUse('read-1', 'Read', { file_path: 'src/a.ts' }),
+      claudeToolResult('read-1', claudeReadResult('one\n')),
+      claudeToolUse('edit-1', 'Edit', {
+        file_path: 'src/a.ts',
+        old_string: 'one',
+        new_string: 'two',
+      }),
+      claudeToolResult('edit-1', {
+        originalFile: 'one\n',
+        oldString: 'one',
+        newString: 'two',
+        replaceAll: false,
+      }),
+      claudeToolUse('read-2', 'Read', { file_path: 'src/a.ts' }),
+      claudeToolResult('read-2', claudeReadResult('two\n')),
+      ...bash('restore-1', 'git restore src/a.ts', { stdout: '', interrupted: false }),
+    ]
+
+    const { deltas } = build(records)
+    expect(deltas[deltas.length - 1].files[0]).toMatchObject({
+      path: '/work/app/src/a.ts',
+      kind: 'modify',
+      before: 'two\n',
+      after: 'one\n',
+    })
+  })
+
+  it('skips restore without a known baseline', () => {
+    const records = [
+      claudeUser('restore create'),
+      claudeToolUse('write-1', 'Write', { file_path: 'src/a.ts', content: 'new\n' }),
+      claudeToolResult('write-1', { type: 'create', content: 'new\n', originalFile: null }),
+      ...bash('restore-1', 'git restore src/a.ts', { stdout: '', interrupted: false }),
+    ]
+    expect(build(records).deltas).toHaveLength(1)
+  })
+
   it('skips errored, interrupted, unrecognized and resultless commands', () => {
     expect(
       build([

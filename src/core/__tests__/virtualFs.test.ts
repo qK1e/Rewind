@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { VirtualFs, applyEdit, normalizePath } from '../engine/virtualFs'
+import { VirtualFs, applyEdit, applySedSubstitution, normalizePath } from '../engine/virtualFs'
 import { textPatch, typedContent } from '../engine/typing'
 
 describe('applyEdit', () => {
@@ -13,6 +13,29 @@ describe('applyEdit', () => {
 
   it('fails when the old string is missing', () => {
     expect(applyEdit('abc', 'zzz', 'x', false)).toEqual({ after: 'abc', ok: false })
+  })
+})
+
+describe('applySedSubstitution', () => {
+  it('replaces the first occurrence in every line without g', () => {
+    expect(applySedSubstitution('foo foo\nbar foo\n', 'foo', 'baz', false)).toBe(
+      'baz foo\nbar baz\n',
+    )
+  })
+
+  it('replaces all occurrences in every line with g', () => {
+    expect(applySedSubstitution('foo foo\nbar foo\n', 'foo', 'baz', true)).toBe(
+      'baz baz\nbar baz\n',
+    )
+  })
+
+  it('keeps a trailing newline and untouched lines', () => {
+    expect(applySedSubstitution('a\nb\n', 'a', 'c', true)).toBe('c\nb\n')
+    expect(applySedSubstitution('a\nb', 'a', 'c', true)).toBe('c\nb')
+  })
+
+  it('returns the content unchanged when the pattern is missing', () => {
+    expect(applySedSubstitution('a\nb\n', 'absent', 'x', true)).toBe('a\nb\n')
   })
 })
 

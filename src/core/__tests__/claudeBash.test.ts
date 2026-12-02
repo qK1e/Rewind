@@ -14,6 +14,120 @@ describe('parseBashMutation', () => {
     })
   })
 
+  it('marks recursive rm and git rm deletions', () => {
+    expect(parseBashMutation('rm -r src')).toEqual({
+      kind: 'delete',
+      paths: ['src'],
+      recursive: true,
+    })
+    expect(parseBashMutation('rm -rf src')).toEqual({
+      kind: 'delete',
+      paths: ['src'],
+      recursive: true,
+    })
+    expect(parseBashMutation('rm -R src')).toEqual({
+      kind: 'delete',
+      paths: ['src'],
+      recursive: true,
+    })
+    expect(parseBashMutation('git rm -r src')).toEqual({
+      kind: 'delete',
+      paths: ['src'],
+      recursive: true,
+    })
+    expect(parseBashMutation('git rm -rf src')).toEqual({
+      kind: 'delete',
+      paths: ['src'],
+      recursive: true,
+    })
+  })
+
+  it('parses cp of a single literal file', () => {
+    expect(parseBashMutation('cp src/a.ts src/b.ts')).toEqual({
+      kind: 'copy',
+      from: 'src/a.ts',
+      to: 'src/b.ts',
+    })
+    expect(parseBashMutation('cp -f src/a.ts src/b.ts')).toEqual({
+      kind: 'copy',
+      from: 'src/a.ts',
+      to: 'src/b.ts',
+    })
+    expect(parseBashMutation("cp -p 'old file.txt' 'new file.txt'")).toEqual({
+      kind: 'copy',
+      from: 'old file.txt',
+      to: 'new file.txt',
+    })
+  })
+
+  it('rejects directory, glob and multi-source copies', () => {
+    expect(parseBashMutation('cp -r src backup')).toBeNull()
+    expect(parseBashMutation('cp -R src backup')).toBeNull()
+    expect(parseBashMutation('cp *.ts backup')).toBeNull()
+    expect(parseBashMutation('cp src/a.ts backup/')).toBeNull()
+    expect(parseBashMutation('cp src/ backup')).toBeNull()
+    expect(parseBashMutation('cp src/a.ts src/a.ts')).toBeNull()
+    expect(parseBashMutation('cp a.ts b.ts c.ts')).toBeNull()
+    expect(parseBashMutation('cp src/a.ts')).toBeNull()
+  })
+
+  it('parses a literal sed -i substitution', () => {
+    expect(parseBashMutation("sed -i 's/foo/bar/g' notes.txt")).toEqual({
+      kind: 'sed',
+      path: 'notes.txt',
+      pattern: 'foo',
+      replacement: 'bar',
+      global: true,
+    })
+    expect(parseBashMutation("sed -i 's/foo/bar/' notes.txt")).toEqual({
+      kind: 'sed',
+      path: 'notes.txt',
+      pattern: 'foo',
+      replacement: 'bar',
+      global: false,
+    })
+  })
+
+  it('rejects unsafe or non-literal sed scripts', () => {
+    expect(parseBashMutation("sed -i -E 's/[0-9]+/N/g' src/app.ts")).toBeNull()
+    expect(parseBashMutation("sed -i '/start/,/end/d' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -i.bak 's/a/b/' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -i -e 's/a/b/' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -n -i 's/a/b/' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -i 's/a\\/b/c/' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -i 's/a/b\\/c/' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -i 's/a/b&c/' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -i 's/a\\tb/c/' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -i 's//x/' notes.txt")).toBeNull()
+    expect(parseBashMutation("sed -i 's/a/b/2' notes.txt")).toBeNull()
+  })
+
+  it('parses git checkout and git restore of one literal path', () => {
+    expect(parseBashMutation('git restore src/app.ts')).toEqual({
+      kind: 'restore',
+      paths: ['src/app.ts'],
+    })
+    expect(parseBashMutation('git restore -- src/app.ts')).toEqual({
+      kind: 'restore',
+      paths: ['src/app.ts'],
+    })
+    expect(parseBashMutation('git checkout -- src/app.ts')).toEqual({
+      kind: 'restore',
+      paths: ['src/app.ts'],
+    })
+  })
+
+  it('rejects flagged, directory and multi-path restores', () => {
+    expect(parseBashMutation('git restore --staged .')).toBeNull()
+    expect(parseBashMutation('git restore --source=HEAD src/app.ts')).toBeNull()
+    expect(parseBashMutation('git restore .')).toBeNull()
+    expect(parseBashMutation('git restore src/')).toBeNull()
+    expect(parseBashMutation('git restore a.ts b.ts')).toBeNull()
+    expect(parseBashMutation('git checkout main -- src/app.ts')).toBeNull()
+    expect(parseBashMutation('git checkout main -- .')).toBeNull()
+    expect(parseBashMutation('git checkout src/app.ts')).toBeNull()
+  })
+
   it('parses mv and git mv moves', () => {
     expect(parseBashMutation('mv a.ts b.ts')).toEqual({
       kind: 'move',
@@ -77,7 +191,7 @@ describe('parseBashMutation', () => {
 
   it('rejects other commands', () => {
     expect(parseBashMutation('cat a | tee b')).toBeNull()
-    expect(parseBashMutation("sed -i 's/a/b/' src/app.ts")).toBeNull()
+    expect(parseBashMutation("perl -pi -e 's/a/b/g' src/app.ts")).toBeNull()
     expect(parseBashMutation('find . -delete')).toBeNull()
     expect(parseBashMutation('echo hi > a')).toBeNull()
     expect(parseBashMutation('git rm --cached a')).toBeNull()

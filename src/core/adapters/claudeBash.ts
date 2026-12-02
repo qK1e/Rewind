@@ -1,18 +1,26 @@
 export type BashMutation =
-  | { kind: 'delete'; paths: string[] }
+  | { kind: 'delete'; paths: string[]; recursive?: boolean }
   | { kind: 'move'; from: string; to: string }
   | { kind: 'write'; path: string; content: string }
+  | { kind: 'copy'; from: string; to: string }
+  | { kind: 'sed'; path: string; pattern: string; replacement: string; global: boolean }
+  | { kind: 'restore'; paths: string[] }
 
 const UNSAFE_PATH = /[*?[\]$`~;|<>()&{}!#]/
 
 interface ParsedArgs {
   paths: string[]
+  flags: Set<string>
 }
 
 function isLiteralPath(token: string): boolean {
   if (token.length === 0) return false
   if (token.startsWith('-')) return false
   return !UNSAFE_PATH.test(token)
+}
+
+function isDirectoryTarget(path: string): boolean {
+  return path === '.' || path === '..' || path.endsWith('/') || path.endsWith('\\')
 }
 
 export function tokenizeBashCommand(command: string): string[] | null {
@@ -88,6 +96,7 @@ export function tokenizeBashCommand(command: string): string[] | null {
 
 function splitFlags(args: string[], allowed: ReadonlySet<string>): ParsedArgs | null {
   const paths: string[] = []
+  const flags = new Set<string>()
   let endOfFlags = false
 
   for (const arg of args) {
@@ -100,6 +109,7 @@ function splitFlags(args: string[], allowed: ReadonlySet<string>): ParsedArgs | 
       if (letters.length === 0) return null
       for (const letter of letters) {
         if (!allowed.has(letter)) return null
+        flags.add(letter)
       }
       continue
     }
@@ -107,11 +117,63 @@ function splitFlags(args: string[], allowed: ReadonlySet<string>): ParsedArgs | 
     paths.push(arg)
   }
 
-  return { paths }
+  return { paths, flags }
 }
 
 const RM_FLAGS = new Set(['f', 'r', 'R'])
 const MV_FLAGS = new Set(['f', 'n'])
+const CP_FLAGS = new Set(['f', 'p'])
+
+const SED_SCRIPT = /^s\/([^/]*)\/([^/]*)\/(g?)$/
+const SED_PATTERN_UNSAFE = /[\\.[\]^$*+?(){}|]/
+const SED_REPLACEMENT_UNSAFE = /[\\&]/
+
+function deleteMutation(parsed: ParsedArgs): BashMutation {
+  const recursive = parsed.flags.has('r') || parsed.flags.has('R')
+  return recursive
+    ? { kind: 'delete', paths: parsed.paths, recursive: true }
+    : { kind: 'delete', paths: parsed.paths }
+}
+
+function parseSed(args: string[]): BashMutation | null {
+  if (args.length !== 3) return null
+  const [flag, script, path] = args
+  if (flag !== '-i') return null
+  if (!isLiteralPath(path)) return null
+
+  const match = script.match(SED_SCRIPT)
+  if (!match) return null
+
+  const [, pattern, replacement, globalFlag] = match
+  if (pattern.length === 0) return null
+  if (SED_PATTERN_UNSAFE.test(pattern)) return null
+  if (SED_REPLACEMENT_UNSAFE.test(replacement)) return null
+
+  return {
+    kind: 'sed',
+    path,
+    pattern,
+    replacement,
+    global: globalFlag === 'g',
+  }
+}
+
+function parseCopy(args: string[]): BashMutation | null {
+  const parsed = splitFlags(args, CP_FLAGS)
+  if (!parsed || parsed.paths.length !== 2) return null
+  const [from, to] = parsed.paths
+  if (from === to) return null
+  if (isDirectoryTarget(from) || isDirectoryTarget(to)) return null
+  return { kind: 'copy', from, to }
+}
+
+function parseRestore(args: string[]): BashMutation | null {
+  const index = args[0] === '--' ? 1 : 0
+  if (args.length - index !== 1) return null
+  const path = args[index]
+  if (!isLiteralPath(path) || isDirectoryTarget(path)) return null
+  return { kind: 'restore', paths: [path] }
+}
 
 function parsePathCommand(tokens: string[]): BashMutation | null {
   const [command, ...args] = tokens
@@ -119,7 +181,7 @@ function parsePathCommand(tokens: string[]): BashMutation | null {
   if (command === 'rm') {
     const parsed = splitFlags(args, RM_FLAGS)
     if (!parsed || parsed.paths.length === 0) return null
-    return { kind: 'delete', paths: parsed.paths }
+    return deleteMutation(parsed)
   }
 
   if (command === 'mv') {
@@ -130,18 +192,36 @@ function parsePathCommand(tokens: string[]): BashMutation | null {
     return { kind: 'move', from, to }
   }
 
+  if (command === 'cp') {
+    return parseCopy(args)
+  }
+
+  if (command === 'sed') {
+    return parseSed(args)
+  }
+
   if (command === 'git' && (args[0] === 'rm' || args[0] === 'mv')) {
     const subcommand = args[0]
     const parsed = splitFlags(args.slice(1), subcommand === 'rm' ? RM_FLAGS : MV_FLAGS)
     if (!parsed) return null
     if (subcommand === 'rm') {
       if (parsed.paths.length === 0) return null
-      return { kind: 'delete', paths: parsed.paths }
+      return deleteMutation(parsed)
     }
     if (parsed.paths.length !== 2) return null
     const [from, to] = parsed.paths
     if (from === to) return null
     return { kind: 'move', from, to }
+  }
+
+  if (command === 'git' && args[0] === 'checkout') {
+    const rest = args.slice(1)
+    if (rest.length !== 2 || rest[0] !== '--') return null
+    return parseRestore([rest[1]])
+  }
+
+  if (command === 'git' && args[0] === 'restore') {
+    return parseRestore(args.slice(1))
   }
 
   return null

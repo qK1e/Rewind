@@ -40,6 +40,24 @@ export function applyEdit(
   }
 }
 
+export function applySedSubstitution(
+  before: string,
+  pattern: string,
+  replacement: string,
+  global: boolean,
+): string {
+  if (pattern.length === 0) return before
+
+  const lines = before.split('\n')
+  const replaced = lines.map((line) => {
+    if (!line.includes(pattern)) return line
+    if (global) return line.split(pattern).join(replacement)
+    const index = line.indexOf(pattern)
+    return line.slice(0, index) + replacement + line.slice(index + pattern.length)
+  })
+  return replaced.join('\n')
+}
+
 export class VirtualFs {
   private files = new Map<string, string>()
 
