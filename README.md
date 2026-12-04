@@ -124,11 +124,31 @@ src/core/pipeline/    prepareSession, worker и клиент фоновой по
 src/core/live/        live-источники, tail-парсер, инкрементальный replay
 src/components/       диалог, редактор, diff, терминал, дерево, таймлайн
 src/hooks/usePlayer.ts  состояние воспроизведения
+share/                HTTP-сервис публикации и веб-просмотра
 e2e/                  Playwright-сценарии
 e2e/desktop/          desktop-профиль WebdriverIO + tauri-driver
 ```
 
 Контракт `fsDeltas` не зависит от источника: opencode заполняет его из git-снапшотов, Codex — из патчей, Claude Code — из структурированных результатов инструментов. Ядро и интерфейс не знают, откуда пришли изменения.
+
+## Share-сервис
+
+Публикация по ссылке работает через отдельный сервис в `share/`. Он принимает подготовленный `session.v1`, хранит его с TTL (7 или 30 дней) и отдаёт веб-плеер по `/s/<id>` в режиме только для чтения. Оригинальная сессия при этом остаётся в локальных логах агента; на сервер уходит только санитизированная копия.
+
+Быстрый локальный запуск из корня репозитория:
+
+```bash
+npm --prefix share install
+npm run build
+npm --prefix share run build
+npm --prefix share start
+# http://localhost:8080
+```
+
+Адрес сервиса для приложения задаётся через `VITE_SHARE_BASE_URL` при сборке или вводится в диалоге «Поделиться». В Docker используется `docker compose -f share/docker-compose.yml up --build`.
+
+- [share/README.md](share/README.md) — сам сервис, API, хранилище, конфигурация и тесты.
+- [docs/SHARING.md](docs/SHARING.md) — публикация из приложения, санитизация, развёртывание и эксплуатация.
 
 ## Ограничения
 
@@ -139,7 +159,7 @@ e2e/desktop/          desktop-профиль WebdriverIO + tauri-driver
 - **WSL:** находятся только домашние каталоги `/home/*` и `/root`; остановленные дистрибутивы пропускаются.
 - **Огромные сессии:** подготовка идёт в worker'е, но очень большие `write` всё ещё растягивают таймлайн. Diff строится по общему префиксу и суффиксу, поэтому далёкие изменения попадают в один крупный хунк.
 - **Live-режим использует polling**, а не файловые watcher'ы. Новые rollout-файлы субагентов Codex подхватываются при следующем полном открытии; opencode v1 перечитывается целиком.
-- **Платформа:** автообновление и установщики только для Windows x86_64. Браузерный режим умеет демо и просмотр опубликованных ссылок `/s/<id>`; экспорт и публикация сессии доступны только в desktop-сборке, потому что используют локальные данные и системный диалог.
+- **Платформа:** автообновление и установщики только для Windows x86_64. Браузерный режим умеет демо, публикацию и просмотр опубликованных ссылок `/s/<id>`; экспорт сессии доступен только в desktop-сборке, потому что использует системный диалог сохранения.
 - **Избранное** хранится в `localStorage` webview и теряется при очистке данных приложения.
 
 ## Разработка и тесты
@@ -168,7 +188,7 @@ npm run test:e2e
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-Сейчас в проекте 326 unit-тестов, 71 Playwright e2e и 41 Rust-тест. GitHub Actions на `windows-latest` выполняет проверку версий, `typecheck`, `lint`, unit-тесты, сборку фронтенда, e2e на системном Edge и `cargo test`.
+Сейчас в проекте 433 unit-теста, 79 Playwright e2e и 41 Rust-тест. GitHub Actions на `windows-latest` выполняет проверку версий, `typecheck`, `lint`, unit-тесты, сборку фронтенда, тесты и smoke share-сервиса, e2e на системном Edge и `cargo test`.
 
 ## Релиз
 
@@ -179,6 +199,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - [GLOSSARY.md](GLOSSARY.md) — единый словарь терминов проекта.
 - [openspec/specs](openspec/specs) — спецификации поведения по возможностям.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — открытые задачи после MVP.
+- [share/README.md](share/README.md) — share-сервис: запуск, API, конфигурация и тесты.
 - [docs/SHARING.md](docs/SHARING.md) — публикация сессии по ссылке, share-сервис и развёртывание.
 - [docs/DESKTOP_E2E.md](docs/DESKTOP_E2E.md) — desktop e2e на собранном приложении.
 - [docs/RELEASING.md](docs/RELEASING.md) — сборка, подпись и релиз.
