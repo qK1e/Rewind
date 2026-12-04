@@ -1,7 +1,7 @@
 {
   "name": "rewind",
   "private": true,
-  "version": "0.3.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,9 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "release:build": "npm run build && npm run tauri build",
+    "release:check": "node scripts/release.mjs check",
+    "release:notes": "node scripts/release.mjs notes",
+    "release:prepare": "node scripts/release.mjs prepare",
     "tauri": "tauri",
     "test": "vitest run",
     "test:e2e": "playwright test",

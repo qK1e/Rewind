@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
+import { AboutDialog } from './components/AboutDialog'
 import { ChatPanel } from './components/ChatPanel'
 import { CodeViewer } from './components/CodeViewer'
 import { ExportSessionButton } from './components/ExportSessionButton'
@@ -14,6 +15,8 @@ import { ShareSessionButton } from './components/ShareSessionButton'
 import { ShareViewerStatus } from './components/ShareViewerStatus'
 import { TransportBar } from './components/TransportBar'
 import { UpdateBanner } from './components/UpdateBanner'
+import { VersionButton } from './components/VersionButton'
+import { WhatsNewDialog } from './components/WhatsNewDialog'
 import {
   activeStepIndex,
   adjacentStepIndex,
@@ -70,6 +73,9 @@ import { usePlayer } from './hooks/usePlayer'
 import { useFavorites } from './hooks/useFavorites'
 import { useAppUpdate } from './hooks/useAppUpdate'
 import { useSharedSession } from './hooks/useSharedSession'
+import { useAppVersion } from './hooks/useAppVersion'
+import { useWhatsNew } from './hooks/useWhatsNew'
+import { bundledChangelog } from './lib/changelog'
 import { sessionKey, sessionSourceLabel } from './lib/sessionList'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
 
@@ -79,6 +85,7 @@ const TerminalPanel = lazy(() =>
 
 const NO_CHANGED_LINES: number[] = []
 const EMPTY_FOCUS_TIMELINE: FocusTimeline = { segments: [], totalMs: 0 }
+const CHANGELOG = bundledChangelog()
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable="true"], .cm-editor'
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -118,7 +125,10 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const shared = useSharedSession(shareId ?? null)
   const { favorites, toggleFavorite } = useFavorites(!shareMode)
   const appUpdate = useAppUpdate()
+  const appVersion = useAppVersion()
+  const whatsNew = useWhatsNew(appVersion, CHANGELOG, !shareMode)
   const isTauri = isTauriRuntime()
+  const [aboutOpen, setAboutOpen] = useState(false)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(isTauri)
   const [loading, setLoading] = useState(false)
@@ -814,7 +824,10 @@ function App({ shareId = null }: { shareId?: string | null }) {
     <div className="app">
       <header className="app-header">
         <div className="brand">
-          Rewind <span className="version">MVP</span>
+          Rewind
+          {shareMode ? null : (
+            <VersionButton version={appVersion} onClick={() => setAboutOpen(true)} />
+          )}
         </div>
         {shareMode ? <span className="viewer-badge">публичная ссылка</span> : null}
         {!shareMode ? (
@@ -906,6 +919,18 @@ function App({ shareId = null }: { shareId?: string | null }) {
       </header>
 
       {shareMode ? null : <UpdateBanner update={appUpdate} />}
+
+      {aboutOpen ? (
+        <AboutDialog
+          version={appVersion}
+          entries={CHANGELOG}
+          onClose={() => setAboutOpen(false)}
+        />
+      ) : null}
+
+      {whatsNew.entries ? (
+        <WhatsNewDialog entries={whatsNew.entries} onClose={whatsNew.dismiss} />
+      ) : null}
 
       <TransportBar
         time={player.time}

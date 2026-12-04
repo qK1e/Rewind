@@ -14,6 +14,7 @@ export type UpdateStatus =
 export interface AppUpdateState {
   status: UpdateStatus
   version: string | null
+  notes: string | null
   progress: number | null
   error: string | null
   install: () => void
@@ -33,6 +34,7 @@ function errorMessage(cause: unknown): string {
 export function useAppUpdate(): AppUpdateState {
   const [status, setStatus] = useState<UpdateStatus>('idle')
   const [version, setVersion] = useState<string | null>(null)
+  const [notes, setNotes] = useState<string | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const updateRef = useRef<Update | null>(null)
@@ -67,6 +69,7 @@ export function useAppUpdate(): AppUpdateState {
         if (!update) return
         updateRef.current = update
         setVersion(update.version)
+        setNotes(update.body?.trim() ? update.body : null)
         setStatus('available')
       } catch {
         // Проверка обновлений не должна мешать приложению.
@@ -123,6 +126,7 @@ export function useAppUpdate(): AppUpdateState {
     setStatus('dismissed')
     setProgress(null)
     setError(null)
+    setNotes(null)
     if (update) void update.close().catch(() => undefined)
   }, [])
 
@@ -135,5 +139,5 @@ export function useAppUpdate(): AppUpdateState {
     setError(null)
   }, [install])
 
-  return { status, version, progress, error, install, dismiss, retry }
+  return { status, version, notes, progress, error, install, dismiss, retry }
 }

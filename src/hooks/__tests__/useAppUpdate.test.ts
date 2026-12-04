@@ -22,6 +22,7 @@ type DownloadEvent =
 
 interface FakeUpdate {
   version: string
+  body?: string
   close: ReturnType<typeof vi.fn>
   downloadAndInstall: ReturnType<typeof vi.fn>
 }
@@ -59,9 +60,11 @@ function fakeUpdate(
   version = '0.2.0',
   events: DownloadEvent[] = [],
   failure?: Error,
+  body?: string,
 ): FakeUpdate {
   return {
     version,
+    body,
     close: vi.fn().mockResolvedValue(undefined),
     downloadAndInstall: failure
       ? vi.fn().mockRejectedValue(failure)
@@ -104,7 +107,19 @@ describe('useAppUpdate', () => {
 
     expect(state.status).toBe('available')
     expect(state.version).toBe('0.2.0')
+    expect(state.notes).toBeNull()
     expect(state.error).toBeNull()
+  })
+
+  it('exposes non-empty release notes from the update manifest', async () => {
+    mocks.check.mockResolvedValue(
+      fakeUpdate('0.3.0', [], undefined, '## [0.3.0] - 2026-12-10\n\n### Added\n\n- Новая функция.'),
+    )
+
+    mount()
+    await flush()
+
+    expect(state.notes).toContain('Новая функция.')
   })
 
   it('shows nothing when the installed version is up to date', async () => {

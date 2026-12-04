@@ -1,6 +1,6 @@
 [package]
 name = "rewind"
-version = "0.3.0"
+version = "1.0.0"
 description = "Replay AI coding sessions with a typing timeline"
 edition = "2021"
 

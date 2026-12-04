@@ -30,6 +30,7 @@ src-tauri/gen
 # Release signing and updater artifacts generated locally or in CI
 src-tauri/tauri.signing.conf.json
 latest.json
+release-notes.md
 
 
 # Playwright
