@@ -50,6 +50,7 @@ describe('AboutDialog', () => {
     expect(container.textContent).toContain('v1.0.0')
     expect(container.textContent).toContain(RELEASES_URL)
     expect(container.textContent).toContain('v1.0.0')
+    expect(container.textContent).toContain('Лицензия MIT')
     expect(container.textContent).toContain('Первый стабильный релиз.')
   })
 

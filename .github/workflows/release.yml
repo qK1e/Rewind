@@ -237,8 +237,10 @@ jobs:
           $lines | Set-Content -Path SHA256SUMS.txt -Encoding ascii
           Get-Content SHA256SUMS.txt
 
-      - name: Upload checksums
+      - name: Upload checksums and license
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --clobber
+        run: |
+          gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --clobber
+          gh release upload "${{ github.ref_name }}" LICENSE --clobber

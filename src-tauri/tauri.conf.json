@@ -28,6 +28,8 @@
     "active": true,
     "createUpdaterArtifacts": true,
     "targets": ["nsis", "msi"],
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",

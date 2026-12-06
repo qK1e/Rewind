@@ -61,6 +61,7 @@ export function AboutDialog({ version, entries, onClose }: AboutDialogProps) {
               Rewind <span className="about-version">v{version}</span>
             </div>
             <p className="about-description">Видеоплеер для сессий ИИ-агентов.</p>
+            <p className="about-license">Лицензия MIT</p>
           </div>
           <div className="about-releases">
             <span className="about-releases-label">Релизы</span>

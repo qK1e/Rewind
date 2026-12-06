@@ -9,6 +9,7 @@
 [![CI](https://github.com/qK1e/Rewind/actions/workflows/ci.yml/badge.svg)](https://github.com/qK1e/Rewind/actions/workflows/ci.yml)
 [![Release](https://github.com/qK1e/Rewind/actions/workflows/release.yml/badge.svg)](https://github.com/qK1e/Rewind/actions/workflows/release.yml)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
 ## Зачем это нужно
 
@@ -200,6 +201,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## Релиз
 
 Установщики собираются локально командой `npm run release:build`, а публикуются пушем тега `vX.Y.Z`. Заметки к релизу берутся из [CHANGELOG.md](CHANGELOG.md) и попадают в `latest.json`, откуда приложение показывает их в баннере и в «Что нового». Сборка, подпись Authenticode, ключи Tauri updater и секреты GitHub Actions описаны в [docs/RELEASING.md](docs/RELEASING.md).
+
+## Лицензия
+
+Rewind распространяется под лицензией [MIT](LICENSE). Текст лицензии включается в установщик и публикуется вместе с релизом.
 
 ## Документация
 

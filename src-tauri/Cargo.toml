@@ -2,6 +2,7 @@
 name = "rewind"
 version = "1.0.0"
 description = "Replay AI coding sessions with a typing timeline"
+license = "MIT"
 edition = "2021"
 
 [lib]
