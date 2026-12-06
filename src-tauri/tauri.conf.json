@@ -44,7 +44,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU2Mjk1NUY1NTE2OThCRTgKUldUb2kybFI5VlVwVm9pR0JTem9mUzdPakMxb3JhN0FEZGtVOHFpbDZWTEZ3OUJ2cjJxR0cwOG0K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ1NkUyRUY3MTI4NEMyNzYKUldSMndvUVM5eTV1MWMrRU85Z2RuQWNqSFgzMXBDL25XVHlTRkl2Yk5TVnExckg0MTNCWld3RlEK",
       "endpoints": [
         "https://github.com/qK1e/Rewind/releases/latest/download/latest.json"
       ],
