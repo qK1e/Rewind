@@ -100,7 +100,10 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
   desktop-e2e:
-    runs-on: windows-latest
+    # windows-2025 несёт WebView2 133+, где WebDriver-сессии падают с
+    # DevToolsActivePort file doesn't exist (actions/runner-images#14738).
+    # windows-2022 пока несёт WebView2 131 и остаётся рабочим обходом.
+    runs-on: windows-2022
     timeout-minutes: 45
 
     steps:
