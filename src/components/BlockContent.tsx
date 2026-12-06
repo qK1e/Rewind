@@ -4,6 +4,7 @@ import type { SessionEvent } from '../core/model'
 import { revealText } from '../core/engine/typing'
 import { buildUnifiedDiff } from '../lib/diff'
 import { describeTool } from '../lib/toolInfo'
+import { MarkdownBody } from './MarkdownBody'
 
 export interface BlockContentProps {
   event: SessionEvent
@@ -68,7 +69,7 @@ export function BlockContent({
           {agent ? <span className="agent-badge">{agent}</span> : null}
           {expand}
         </div>
-        <p>{revealText(event.text, fraction)}</p>
+        <MarkdownBody text={event.text} fraction={fraction} />
       </>
     )
   }
