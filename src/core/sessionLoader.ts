@@ -16,7 +16,8 @@ import {
   type SessionReconstruction,
   type SessionSource,
 } from './model'
-import { codexOriginFromPath, prepareSession } from './pipeline/prepareSession'
+import { codexOriginFromPath } from './pipeline/prepareSession'
+import { prepare } from './pipeline/client'
 import type { PrepareRequest, TextSource } from './pipeline/protocol'
 import { OpencodeLiveSource } from './live/opencodeSource'
 import { CodexLiveSource, TextFileLiveSource } from './live/textSource'
@@ -196,16 +197,22 @@ export async function createOpencodeSessionRequest(id: string): Promise<PrepareR
 }
 
 export async function loadOpencodeSession(id: string): Promise<Session> {
-  return prepareSession(await createOpencodeSessionRequest(id)).session
+  return (await prepare(await createOpencodeSessionRequest(id))).session
 }
 
 /**
  * Быстро достаёт id корневого thread из первой записи `session_meta`, чтобы
- * найти rollout-файлы субагентов без полного разбора лога.
+ * найти rollout-файлы субагентов без полного разбора лога. Строки читаются
+ * лениво: сначала находится первая запись, поэтому большой лог не копируется
+ * целиком в массив строк в потоке интерфейса.
  */
 function codexThreadId(text: string): string | undefined {
-  for (const line of text.split(/\r?\n/)) {
-    const trimmed = line.trim()
+  let offset = 0
+  while (offset < text.length) {
+    let end = text.indexOf('\n', offset)
+    if (end < 0) end = text.length
+    const trimmed = text.slice(offset, end).trim()
+    offset = end + 1
     if (!trimmed) continue
     let record: unknown
     try {
@@ -295,18 +302,18 @@ export async function loadSessionFromPath(
   source: SessionSource = 'generic',
   sessions?: SessionListItem[],
 ): Promise<Session> {
-  return prepareSession(await createSessionRequest(path, source, sessions)).session
+  return (await prepare(await createSessionRequest(path, source, sessions))).session
 }
 
 export async function loadClaudeSession(path: string): Promise<Session> {
-  return prepareSession(await createSessionRequest(path, 'claude')).session
+  return (await prepare(await createSessionRequest(path, 'claude'))).session
 }
 
 export async function loadCodexSession(
   path: string,
   sessions?: SessionListItem[],
 ): Promise<Session> {
-  return prepareSession(await createCodexSessionRequest(path, sessions)).session
+  return (await prepare(await createCodexSessionRequest(path, sessions))).session
 }
 
 export async function pickSessionFile(): Promise<string | null> {

@@ -1,10 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OpencodeRawSession } from '../adapters/opencode'
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+const { invoke, prepareSpy } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  prepareSpy: vi.fn(),
+}))
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
+vi.mock('../pipeline/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../pipeline/client')>()
+  return {
+    ...actual,
+    prepare: (request: Parameters<typeof actual.prepare>[0], signal?: AbortSignal) => {
+      prepareSpy(request)
+      return actual.prepare(request, signal)
+    },
+  }
+})
 
 import {
   codexOriginFromPath,
@@ -491,6 +504,51 @@ describe('loadClaudeSession', () => {
     const session = await loadClaudeSession('C:\\logs\\claude.jsonl')
     expect(session.fsDeltas).toBeUndefined()
     expect(session.events).toHaveLength(2)
+  })
+})
+
+describe('preparation routing', () => {
+  beforeEach(() => {
+    invoke.mockReset()
+    prepareSpy.mockReset()
+  })
+
+  it('routes every text loader through the shared preparation client', async () => {
+    const claudeText = [claudeUser('hello')].map((record) => JSON.stringify(record)).join('\n')
+    const codexText = JSON.stringify({
+      timestamp: '2026-07-08T09:00:00.000Z',
+      type: 'session_meta',
+      payload: { id: 'codex-1', cwd: 'C:\\work\\demo' },
+    })
+    invoke.mockImplementation((command: string, args?: { path?: string }) => {
+      if (command !== 'load_text_session') return Promise.reject(new Error('unexpected command'))
+      return Promise.resolve(args?.path?.includes('codex') ? codexText : claudeText)
+    })
+
+    await loadClaudeSession('C:\\logs\\claude.jsonl')
+    await loadSessionFromPath('C:\\logs\\claude.jsonl', 'claude')
+    await loadCodexSession('C:\\work\\rollout-codex.jsonl')
+
+    expect(prepareSpy.mock.calls.map(([request]) => request.kind)).toEqual([
+      'text',
+      'text',
+      'text',
+    ])
+  })
+
+  it('routes opencode through the shared preparation client', async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === 'opencode_load_session') return Promise.resolve(raw())
+      if (command === 'opencode_snapshot_deltas') {
+        return Promise.resolve({ steps: [], unavailable: null })
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`))
+    })
+
+    await loadOpencodeSession('session-3')
+
+    expect(prepareSpy).toHaveBeenCalledTimes(1)
+    expect(prepareSpy.mock.calls[0][0]).toMatchObject({ kind: 'opencode' })
   })
 })
 
