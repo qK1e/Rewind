@@ -11,6 +11,8 @@ export interface ChatRowProps {
   conflict: boolean
   isActive: boolean
   fraction: number
+  highlightQuery?: string
+  highlightPhrase?: boolean
   onSelect: (index: number) => void
   onExpand?: (event: SessionEvent, conflict: boolean) => void
   onMeasure?: (id: string, index: number, height: number, element: HTMLElement) => void
@@ -25,6 +27,8 @@ export const ChatRow = memo(function ChatRow({
   conflict,
   isActive,
   fraction,
+  highlightQuery,
+  highlightPhrase = false,
   onSelect,
   onExpand,
   onMeasure,
@@ -74,6 +78,8 @@ export const ChatRow = memo(function ChatRow({
           event={event}
           conflict={conflict}
           fraction={fraction}
+          highlightQuery={highlightQuery}
+          highlightPhrase={highlightPhrase}
           onExpand={expand}
         />
       </div>
@@ -93,6 +99,8 @@ export const ChatRow = memo(function ChatRow({
           event={event}
           conflict={conflict}
           fraction={fraction}
+          highlightQuery={highlightQuery}
+          highlightPhrase={highlightPhrase}
           onExpand={expand}
         />
       </div>
@@ -112,6 +120,8 @@ export const ChatRow = memo(function ChatRow({
           event={event}
           conflict={conflict}
           fraction={fraction}
+          highlightQuery={highlightQuery}
+          highlightPhrase={highlightPhrase}
           onExpand={expand}
         />
       </div>

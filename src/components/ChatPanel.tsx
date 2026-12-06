@@ -32,6 +32,8 @@ interface ChatPanelProps {
   time: number
   playing: boolean
   emptyHint?: string
+  highlightQuery?: string
+  highlightPhrase?: boolean
   onStepSelect: (index: number) => void
   onPause: () => void
   onPlay: () => void
@@ -55,6 +57,8 @@ export function ChatPanel({
   time,
   playing,
   emptyHint = 'Нажмите Play, чтобы начать.',
+  highlightQuery,
+  highlightPhrase = false,
   onStepSelect,
   onPause,
   onPlay,
@@ -343,6 +347,8 @@ export function ChatPanel({
         conflict={step.conflict}
         isActive={isActive}
         fraction={fraction}
+        highlightQuery={highlightQuery}
+        highlightPhrase={highlightPhrase}
         onSelect={handleStepSelect}
         onExpand={handleExpand}
         onMeasure={range ? handleMeasure : undefined}

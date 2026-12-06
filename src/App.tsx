@@ -10,6 +10,7 @@ import {
   type FileViewMode,
 } from './components/FileHistoryControls'
 import { FileTree } from './components/FileTree'
+import { SearchDialog } from './components/SearchDialog'
 import { SessionPicker } from './components/SessionPicker'
 import { ShareSessionButton } from './components/ShareSessionButton'
 import { ShareViewerStatus } from './components/ShareViewerStatus'
@@ -32,6 +33,11 @@ import {
 } from './core/engine/replay'
 import { typedContent } from './core/engine/typing'
 import type { SessionMeta } from './core/model'
+import {
+  searchSession,
+  type SearchHit,
+  type SearchResults,
+} from './core/search/sessionSearch'
 import { isContentKnown, resolveDisplayPath } from './lib/codePanel'
 import { buildUnifiedDiff, changedLineNumbers, unifiedDiffStats } from './lib/diff'
 import { isAbortError, prepare } from './core/pipeline/client'
@@ -70,6 +76,8 @@ import {
 import { LiveSourceError, type LiveSessionSource, type LiveSourceDescriptor } from './core/live/types'
 import { createLiveClient, type LiveClient } from './core/pipeline/liveClient'
 import { usePlayer } from './hooks/usePlayer'
+import { useDebouncedValue } from './hooks/useDebouncedValue'
+import { useSessionSearch } from './hooks/useSessionSearch'
 import { useFavorites } from './hooks/useFavorites'
 import { useAppUpdate } from './hooks/useAppUpdate'
 import { useSharedSession } from './hooks/useSharedSession'
@@ -85,6 +93,12 @@ const TerminalPanel = lazy(() =>
 
 const NO_CHANGED_LINES: number[] = []
 const EMPTY_FOCUS_TIMELINE: FocusTimeline = { segments: [], totalMs: 0 }
+const EMPTY_SEARCH_RESULTS: SearchResults = {
+  hits: [],
+  totalMatches: 0,
+  totalHits: 0,
+  truncated: false,
+}
 const CHANGELOG = bundledChangelog()
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable="true"], .cm-editor'
 
@@ -120,6 +134,7 @@ function formatShareExpiry(iso: string): string {
 
 function App({ shareId = null }: { shareId?: string | null }) {
   const player = usePlayer()
+  const { index: searchIndex, building: searchIndexBuilding } = useSessionSearch(player.replay)
   const { loadSession } = player
   const shareMode = Boolean(shareId)
   const shared = useSharedSession(shareId ?? null)
@@ -140,6 +155,14 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const [viewMode, setViewMode] = useState<FileViewMode>('after')
   const [renderEpoch, setRenderEpoch] = useState(0)
   const [focusEdits, setFocusEdits] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchExact, setSearchExact] = useState(false)
+  const [pendingFileSearch, setPendingFileSearch] = useState<{
+    path: string
+    stepIndex: number
+  } | null>(null)
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 150)
   const demoRequested = useRef(false)
   const loadController = useRef<AbortController | null>(null)
   const [liveStatus, setLiveStatus] = useState<LiveStatus>('off')
@@ -204,6 +227,10 @@ function App({ shareId = null }: { shareId?: string | null }) {
         setSelection(null)
         setViewMode('after')
         setFocusEdits(false)
+        setSearchOpen(false)
+        setSearchQuery('')
+        setSearchExact(false)
+        setPendingFileSearch(null)
       } catch (cause) {
         if (isAbortError(cause) || controller.signal.aborted) return
         setError(cause instanceof Error ? cause.message : String(cause))
@@ -460,6 +487,18 @@ function App({ shareId = null }: { shareId?: string | null }) {
       step: replay.steps[segment.realIndex],
     }))
   }, [replay, focusMode, focusTimeline])
+  const searchAllowedSteps = useMemo(() => {
+    if (!focusMode) return null
+    return new Set(rows.map((row) => row.index))
+  }, [focusMode, rows])
+  const searchResults = useMemo<SearchResults>(() => {
+    if (!searchIndex || !debouncedSearchQuery.trim()) return EMPTY_SEARCH_RESULTS
+    return searchSession(searchIndex, debouncedSearchQuery, {
+      phrase: searchExact,
+      allowedSteps: searchAllowedSteps,
+    })
+  }, [searchIndex, debouncedSearchQuery, searchExact, searchAllowedSteps])
+  const searchHighlight = debouncedSearchQuery.trim() ? debouncedSearchQuery : ''
   const visibleCount = focusMode
     ? focusFrontier
       ? focusFrontier.segmentIndex + 1
@@ -535,6 +574,12 @@ function App({ shareId = null }: { shareId?: string | null }) {
       ? fsPath
       : (deltaPath ?? activeStep?.seed?.path ?? null)
   const autoPath = activeFile
+  useEffect(() => {
+    if (!pendingFileSearch) return
+    if (activeIndex !== pendingFileSearch.stepIndex) return
+    setSelection({ path: pendingFileSearch.path, autoPath })
+    setPendingFileSearch(null)
+  }, [pendingFileSearch, activeIndex, autoPath])
   const conflict = Boolean(activeStep?.conflict && !hasReconstruction)
   const stepEvent = activeStep?.event
   const stepPatch = stepEvent?.kind === 'tool' ? (stepEvent.patch ?? null) : null
@@ -679,6 +724,25 @@ function App({ shareId = null }: { shareId?: string | null }) {
     [replay, focusMode, focusTimeline],
   )
 
+  const navigateToSearchHit = useCallback(
+    (hit: SearchHit) => {
+      const target = timeForStep(hit.stepIndex)
+      if (target === null) return
+      pause()
+      seekStep(target)
+      bumpStepJump()
+      setPendingFileSearch(
+        hit.scope === 'files' ? { path: hit.path, stepIndex: hit.stepIndex } : null,
+      )
+      setSearchOpen(false)
+    },
+    [timeForStep, pause, seekStep, bumpStepJump],
+  )
+
+  const openSearch = useCallback(() => {
+    if (replay) setSearchOpen(true)
+  }, [replay])
+
   const jumpToChange = useCallback(
     (index: number | null, resetSelection: boolean) => {
       if (index === null) return
@@ -778,8 +842,17 @@ function App({ shareId = null }: { shareId?: string | null }) {
     if (!replay) return
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.altKey || event.metaKey) return
       if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        (event.key === 'f' || event.key === 'F')
+      ) {
+        event.preventDefault()
+        openSearch()
+        return
+      }
+      if (event.ctrlKey || event.altKey || event.metaKey) return
       if (isEditableTarget(event.target)) return
 
       if (event.key === 'f' || event.key === 'F') {
@@ -802,7 +875,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [replay, moveStep, toggle, toggleFocusEdits])
+  }, [replay, moveStep, toggle, toggleFocusEdits, openSearch])
 
   if (shareMode && (!player.session || shared.state.kind !== 'ready')) {
     return (
@@ -945,6 +1018,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
         focusAvailable={hasEdits}
         focusActive={focusMode}
         onToggleFocus={toggleFocusEdits}
+        searchAvailable={Boolean(replay)}
+        onOpenSearch={openSearch}
         stepMode={player.stepMode}
         stepAvailable={Boolean(replay && replay.steps.length > 0)}
         onToggleStep={player.toggleStepMode}
@@ -965,6 +1040,20 @@ function App({ shareId = null }: { shareId?: string | null }) {
         onSeekToNew={player.seekToNew}
       />
 
+      <SearchDialog
+        open={searchOpen}
+        query={searchQuery}
+        exact={searchExact}
+        building={searchIndexBuilding}
+        results={searchResults}
+        focusMode={focusMode}
+        onQueryChange={setSearchQuery}
+        onExactChange={setSearchExact}
+        onNavigate={navigateToSearchHit}
+        onClear={() => setSearchQuery('')}
+        onClose={() => setSearchOpen(false)}
+      />
+
       {error ? <div className="error-banner">{error}</div> : null}
       {liveStatus === 'error' && liveStopped && liveMessage ? (
         <div className="live-error-banner" data-testid="live-error">
@@ -981,6 +1070,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
           time={chatTime}
           playing={player.playing}
           emptyHint={focusMode ? 'В сессии нет правок.' : 'Нажмите Play, чтобы начать.'}
+          highlightQuery={searchHighlight}
+          highlightPhrase={searchExact}
           onStepSelect={selectStep}
           onPause={player.pause}
           onPlay={player.play}
@@ -1002,6 +1093,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
             before={beforeContent}
             diffText={diffText}
             contentUnavailable={patchOnly}
+            searchQuery={searchHighlight}
+            searchPhrase={searchExact}
             history={
               <FileHistoryControls
                 changeAvailable={activeChange}
