@@ -212,6 +212,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - [docs/SHARING.md](docs/SHARING.md) — публикация сессии по ссылке, share-сервис и развёртывание.
 - [docs/DESKTOP_E2E.md](docs/DESKTOP_E2E.md) — desktop e2e на собранном приложении.
 - [docs/RELEASING.md](docs/RELEASING.md) — сборка, подпись и релиз.
+- [docs/KEY_ROTATION.md](docs/KEY_ROTATION.md) — ротация ключей подписи и действия при компрометации.
 
 ## Бэклог
 

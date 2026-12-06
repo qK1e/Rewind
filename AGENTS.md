@@ -11,6 +11,7 @@
 - Версию не поднимай вручную: `npm run release:prepare -- X.Y.Z` обновляет `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` и секцию changelog.
 - Перед завершением работы запускай релевантные проверки: `npm run check`, `npm run build`, `npm run test:e2e`, а для Rust — `cargo test --manifest-path src-tauri/Cargo.toml`.
 - Перед релизом запускай `npm run release:check`. Релиз без непустой секции changelog для версии тега не должен создаваться.
+- Никогда не коммить, не печатать и не копировать приватные ключи, PFX и пароли. При подозрении на утечку следуй [docs/KEY_ROTATION.md](docs/KEY_ROTATION.md).
 
 ## Changelog
 
