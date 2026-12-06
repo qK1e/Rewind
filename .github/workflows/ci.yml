@@ -152,12 +152,23 @@ jobs:
           }
           $edgeVersion = (Get-Item $edgePath).VersionInfo.ProductVersion
           Write-Host "System Edge: $edgeVersion"
-          $env:EDGECHROMIUMDRIVER_CDNURL = 'https://msedgedriver.microsoft.com/'
-          $env:EDGECHROMIUMDRIVER_VERSION = $edgeVersion
-          node node_modules/msedgedriver/install.js
-          if ($LASTEXITCODE -ne 0) {
-            Write-Warning 'Не удалось поставить msedgedriver: desktop-профиль пропустится явно.'
+
+          # npm-пакет msedgedriver всегда скачивает win32-сборку. На windows-2025
+          # она не запускается (CreateProcess: Access denied), поэтому явно
+          # ставим win64-драйвер и передаём его через MSEDGEDRIVER_PATH.
+          $driverDir = Join-Path $env:RUNNER_TEMP 'msedgedriver-win64'
+          Remove-Item -Recurse -Force $driverDir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $driverDir | Out-Null
+          $zip = Join-Path $driverDir 'edgedriver_win64.zip'
+          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$edgeVersion/edgedriver_win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $driverDir -Force
+          $driver = Join-Path $driverDir 'msedgedriver.exe'
+          if (-not (Test-Path $driver)) {
+            Write-Error "msedgedriver.exe не найден после распаковки: $driver"
+            exit 1
           }
+          "MSEDGEDRIVER_PATH=$driver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "msedgedriver: $driver"
 
       - name: Desktop e2e
         run: npm run test:e2e:desktop
