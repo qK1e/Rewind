@@ -109,6 +109,26 @@ function windowsProductVersion(path) {
   return version || null
 }
 
+/**
+ * Версия WebView2 Runtime. Именно с ней должен совпадать msedgedriver:
+ * Edge-браузер может быть новее рантайма, который использует Tauri.
+ */
+function windowsWebView2Version() {
+  if (!isWindows) return null
+  const result = spawnSync(
+    'reg',
+    [
+      'query',
+      'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+      '/v',
+      'pv',
+    ],
+    { encoding: 'utf8', windowsHide: true, timeout: 20_000 },
+  )
+  if (result.status !== 0) return null
+  return /pv\s+REG_SZ\s+(\S+)/.exec(result.stdout ?? '')?.[1] ?? null
+}
+
 function driverVersion(path) {
   const result = spawnSync(path, ['--version'], {
     encoding: 'utf8',
@@ -194,13 +214,15 @@ export function detectDesktopEnvironment({ requireApp = true } = {}) {
     'Установите Microsoft Edge: desktop-профиль управляет WebView2 через msedgedriver.',
   )
 
+  const webviewVersion = windowsWebView2Version()
   const msEdgeDriver = resolveMsEdgeDriver()
   const edgeVersion = edgePath ? windowsProductVersion(edgePath) : null
+  const expectedVersion = webviewVersion ?? edgeVersion
   const nativeDriverVersion = msEdgeDriver ? driverVersion(msEdgeDriver) : null
   const versionMismatch =
-    majorOf(edgeVersion) !== null &&
+    majorOf(expectedVersion) !== null &&
     majorOf(nativeDriverVersion) !== null &&
-    majorOf(edgeVersion) !== majorOf(nativeDriverVersion)
+    majorOf(expectedVersion) !== majorOf(nativeDriverVersion)
 
   add(
     'msedgedriver',
@@ -208,10 +230,10 @@ export function detectDesktopEnvironment({ requireApp = true } = {}) {
     msEdgeDriver === null
       ? 'msedgedriver не найден'
       : versionMismatch
-        ? `${msEdgeDriver} (${nativeDriverVersion}) не совпадает с Edge ${edgeVersion}`
+        ? `${msEdgeDriver} (${nativeDriverVersion}) не совпадает с WebView2 ${expectedVersion}`
         : `${msEdgeDriver}${nativeDriverVersion ? ` (${nativeDriverVersion})` : ''}`,
-    versionMismatch && edgeVersion
-      ? `Установите драйвер под системный Edge и укажите MSEDGEDRIVER_PATH. Скачать: https://msedgedriver.microsoft.com/${edgeVersion}/edgedriver_win64.zip (npm-пакет msedgedriver может отставать от Edge).`
+    versionMismatch && expectedVersion
+      ? `Установите драйвер под WebView2 ${expectedVersion} и укажите MSEDGEDRIVER_PATH. Скачать: https://msedgedriver.microsoft.com/${expectedVersion}/edgedriver_win64.zip`
       : 'Установите npm-пакет msedgedriver (npm ci) или укажите MSEDGEDRIVER_PATH / EDGEWEBDRIVER.',
   )
 
@@ -223,6 +245,7 @@ export function detectDesktopEnvironment({ requireApp = true } = {}) {
     msEdgeDriver,
     edgePath,
     edgeVersion,
+    webviewVersion,
     nativeDriverVersion,
   }
 }

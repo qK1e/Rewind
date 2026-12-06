@@ -156,6 +156,16 @@ jobs:
           $edgeVersion = (Get-Item $edgePath).VersionInfo.ProductVersion
           Write-Host "System Edge: $edgeVersion"
 
+          # Tauri использует WebView2 Runtime, который может быть старее Edge.
+          # Драйвер должен совпадать именно с WebView2, иначе сессия падает.
+          $webviewKey = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $webviewVersion = (Get-ItemProperty -Path $webviewKey -ErrorAction SilentlyContinue).pv
+          if (-not $webviewVersion) {
+            $webviewVersion = $edgeVersion
+            Write-Warning 'Версия WebView2 не найдена, использую версию Edge.'
+          }
+          Write-Host "WebView2 Runtime: $webviewVersion"
+
           # npm-пакет msedgedriver всегда скачивает win32-сборку. На windows-2025
           # она не запускается (CreateProcess: Access denied), поэтому явно
           # ставим win64-драйвер и передаём его через MSEDGEDRIVER_PATH.
@@ -163,13 +173,14 @@ jobs:
           Remove-Item -Recurse -Force $driverDir -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path $driverDir | Out-Null
           $zip = Join-Path $driverDir 'edgedriver_win64.zip'
-          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$edgeVersion/edgedriver_win64.zip" -OutFile $zip
+          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$webviewVersion/edgedriver_win64.zip" -OutFile $zip
           Expand-Archive -Path $zip -DestinationPath $driverDir -Force
           $driver = Join-Path $driverDir 'msedgedriver.exe'
           if (-not (Test-Path $driver)) {
             Write-Error "msedgedriver.exe не найден после распаковки: $driver"
             exit 1
           }
+          & $driver --version
           "MSEDGEDRIVER_PATH=$driver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "msedgedriver: $driver"
 

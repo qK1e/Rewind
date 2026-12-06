@@ -27,19 +27,26 @@ Rust-слоя: SQLite opencode, индекс и rollout Codex, git-снапшо�
   ```powershell
   cargo install tauri-driver --locked
   ```
-- `msedgedriver` нужной версии. npm-пакет ставится через `npm ci`, но его
-  скачивание в CI отключено: пакет тянет бинарь с устаревшего CDN и может
-  отставать от Edge. Поставьте драйвер под системный Edge:
+- `msedgedriver` нужной версии. Драйвер должен совпадать с **WebView2 Runtime**,
+  а не с браузером Edge: Tauri может использовать более старый рантайм.
+  npm-пакет скачивает win32-сборку и в CI отключён. Поставьте win64-драйвер
+  под версию WebView2:
   ```powershell
-  $edgePath = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
-  $edge = (Get-Item $edgePath).VersionInfo.ProductVersion
-  $env:EDGECHROMIUMDRIVER_CDNURL = 'https://msedgedriver.microsoft.com/'
-  $env:EDGECHROMIUMDRIVER_VERSION = $edge
-  node node_modules/msedgedriver/install.js
+  $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+  $version = (Get-ItemProperty -Path $key).pv
+  $dir = Join-Path $env:TEMP "msedgedriver-$version"
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$dir\driver.zip"
+  Expand-Archive "$dir\driver.zip" -DestinationPath $dir -Force
+  $env:MSEDGEDRIVER_PATH = Join-Path $dir 'msedgedriver.exe'
   ```
   Либо укажите путь к подходящему драйверу через `MSEDGEDRIVER_PATH`.
   Если `npm install`/`npm ci` пытается скачать драйвер и падает без сети,
   выполните установку с `EDGECHROMIUMDRIVER_SKIP_DOWNLOAD=true`.
+
+В CI desktop-e2e закреплён за `windows-2022`: в `windows-2025` WebView2 133+
+ломает WebDriver-сессии (`DevToolsActivePort file doesn't exist`,
+[actions/runner-images#14738](https://github.com/actions/runner-images/issues/14738)).
 
 ## Запуск
 
