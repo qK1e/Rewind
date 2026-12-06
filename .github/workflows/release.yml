@@ -104,6 +104,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          # Release не запускает desktop e2e; драйвер тянется с устаревшего CDN.
+          EDGECHROMIUMDRIVER_SKIP_DOWNLOAD: 'true'
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable

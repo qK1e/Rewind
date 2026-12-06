@@ -162,10 +162,23 @@ jobs:
       - name: Desktop e2e
         run: npm run test:e2e:desktop
 
+      - name: Show tauri-driver log
+        if: failure()
+        shell: pwsh
+        run: |
+          $log = "e2e/desktop/.artifacts/tauri-driver.log"
+          if (Test-Path $log) {
+            Get-Content $log
+          } else {
+            Write-Warning "tauri-driver log not found at $log"
+            Get-ChildItem "e2e/desktop/.artifacts" -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Upload desktop e2e artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: desktop-e2e-artifacts
           path: e2e/desktop/.artifacts
+          include-hidden-files: true
           if-no-files-found: ignore
