@@ -1043,6 +1043,45 @@
   background: rgba(31, 111, 235, 0.12);
 }
 
+.tempo {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.tempo-label {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-faint);
+}
+
+.tempo-toggle {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.tempo-toggle:hover:not(:disabled):not(.is-active) {
+  color: var(--text);
+  border-color: var(--text-faint);
+}
+
+.tempo-toggle.is-active {
+  border-color: var(--accent-soft);
+  color: var(--accent);
+  background: rgba(31, 111, 235, 0.12);
+}
+
+.tempo-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .error-banner {
   padding: 8px 14px;
   background: rgba(248, 81, 73, 0.12);

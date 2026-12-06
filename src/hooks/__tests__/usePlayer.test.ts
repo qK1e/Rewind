@@ -3,7 +3,11 @@ import { act, createElement, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createDemoSession } from '../../core/demo/demoSession'
-import { buildReplay } from '../../core/engine/replay'
+import {
+  activeStepIndex,
+  buildReplay,
+  stepFraction,
+} from '../../core/engine/replay'
 import { toLiveUpdate } from '../../core/live/replayBuilder'
 import type { Session } from '../../core/model'
 import { usePlayer } from '../usePlayer'
@@ -269,6 +273,88 @@ describe('usePlayer live end behaviour', () => {
       player.setLiveMode(false)
     })
     expect(player.playing).toBe(false)
+  })
+})
+
+describe('usePlayer timing mode', () => {
+  it('keeps the step, speed and pause state when switching to real', () => {
+    loadDemo()
+    const cinematic = player.replay
+    expect(cinematic).not.toBeNull()
+    expect(player.timingMode).toBe('cinematic')
+    expect(player.timingAvailable).toBe(true)
+
+    const index = 2
+    const source = cinematic!.steps[index]
+    const time = source.startMs + source.durationMs * 0.4
+    act(() => {
+      player.setSpeed(8)
+      player.seek(time)
+    })
+    expect(player.time).toBe(time)
+
+    act(() => {
+      player.setTimingMode('real')
+    })
+
+    const real = player.replay
+    expect(player.timingMode).toBe('real')
+    expect(player.speed).toBe(8)
+    expect(player.playing).toBe(false)
+    expect(real!.totalMs).not.toBe(cinematic!.totalMs)
+    expect(activeStepIndex(real!.steps, player.time)).toBe(index)
+    expect(stepFraction(real!.steps[index], player.time)).toBeCloseTo(0.4, 2)
+
+    act(() => {
+      player.setTimingMode('cinematic')
+    })
+    expect(player.timingMode).toBe('cinematic')
+    expect(player.speed).toBe(8)
+    expect(player.replay!.totalMs).toBe(cinematic!.totalMs)
+    expect(activeStepIndex(player.replay!.steps, player.time)).toBe(index)
+  })
+
+  it('does not start playback when switching tempo', () => {
+    loadDemo()
+    act(() => {
+      player.setTimingMode('real')
+    })
+    expect(player.playing).toBe(false)
+  })
+
+  it('rejects real mode without usable timestamps', () => {
+    const session: Session = {
+      version: 1,
+      id: 'synthetic',
+      source: 'generic',
+      title: 'synthetic',
+      events: [
+        { kind: 'assistant_message', id: 'a', ts: 0, text: 'a' },
+        { kind: 'assistant_message', id: 'b', ts: 1, text: 'b' },
+        { kind: 'assistant_message', id: 'c', ts: 2, text: 'c' },
+      ],
+    }
+    act(() => {
+      player.loadSession({ session, replay: buildReplay(session) })
+      player.pause()
+    })
+
+    expect(player.timingAvailable).toBe(false)
+    act(() => {
+      player.setTimingMode('real')
+    })
+    expect(player.timingMode).toBe('cinematic')
+  })
+
+  it('resets the tempo for another session', () => {
+    loadDemo()
+    act(() => {
+      player.setTimingMode('real')
+    })
+    expect(player.timingMode).toBe('real')
+
+    loadDemo()
+    expect(player.timingMode).toBe('cinematic')
   })
 })
 

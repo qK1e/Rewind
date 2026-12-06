@@ -136,6 +136,42 @@ export function buildReplay(session: Session, options: TimingOptions = DEFAULT_T
   }
 }
 
+/**
+ * Пересобирает расписание готового replay под другие настройки темпа, не
+ * трогая файловые мутации и снапшоты. Шаги идут в том же порядке, поэтому
+ * метаданные шага просто дополняются новыми временами.
+ */
+export function retimeReplay(replay: Replay, options: TimingOptions): Replay {
+  const schedule = buildSchedule(
+    replay.steps.map((step) => step.event),
+    options,
+  )
+  const steps = replay.steps.map((step, index) => ({ ...step, ...schedule[index] }))
+  const last = steps.at(-1)
+
+  return {
+    ...replay,
+    steps,
+    totalMs: last ? last.startMs + last.durationMs : 0,
+  }
+}
+
+/**
+ * Переносит позицию из старого расписания в новое с сохранением активного шага
+ * и доли внутри него. Так переключение темпа не отбрасывает просмотр назад.
+ */
+export function retimePosition(previous: Replay, next: Replay, timeMs: number): number {
+  if (timeMs >= previous.totalMs) return next.totalMs
+
+  const index = activeStepIndex(previous.steps, timeMs)
+  const source = previous.steps[index]
+  const target = next.steps[index]
+  if (!source || !target) return Math.min(timeMs, next.totalMs)
+
+  const fraction = stepFraction(source, timeMs)
+  return Math.min(next.totalMs, target.startMs + fraction * target.durationMs)
+}
+
 export function filesAt(replay: Replay, appliedSteps: number): Map<string, string> {
   const target = Math.max(0, Math.min(appliedSteps, replay.steps.length))
   let snapshot = replay.snapshots[0]

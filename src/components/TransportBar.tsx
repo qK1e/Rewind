@@ -1,4 +1,5 @@
 import type { PointerEvent } from 'react'
+import type { TimingMode } from '../core/engine/timing'
 import type { LiveStatus } from '../core/live/liveController'
 import { formatTime } from '../lib/format'
 
@@ -23,6 +24,9 @@ interface TransportBarProps {
   stepMode: boolean
   stepAvailable: boolean
   onToggleStep: () => void
+  timingMode: TimingMode
+  timingAvailable: boolean
+  onTimingMode: (mode: TimingMode) => void
   onToggle: () => void
   onRestart: () => void
   onSeek: (value: number) => void
@@ -70,6 +74,9 @@ export function TransportBar({
   stepMode,
   stepAvailable,
   onToggleStep,
+  timingMode,
+  timingAvailable,
+  onTimingMode,
   onToggle,
   onRestart,
   onSeek,
@@ -273,6 +280,36 @@ export function TransportBar({
           ) : null}
         </div>
       ) : null}
+
+      <div className="tempo" role="group" aria-label="Темп воспроизведения">
+        <span className="tempo-label">темп</span>
+        <button
+          type="button"
+          className={`tempo-toggle${timingMode === 'cinematic' ? ' is-active' : ''}`}
+          onClick={() => onTimingMode('cinematic')}
+          aria-pressed={timingMode === 'cinematic'}
+          disabled={disabled}
+          title="Постепенная кинематографичная печать"
+          data-testid="tempo-cinematic"
+        >
+          кино
+        </button>
+        <button
+          type="button"
+          className={`tempo-toggle${timingMode === 'real' ? ' is-active' : ''}`}
+          onClick={() => onTimingMode('real')}
+          aria-pressed={timingMode === 'real'}
+          disabled={disabled || !timingAvailable}
+          title={
+            timingAvailable
+              ? 'Темп по реальным timestamp’ам источника'
+              : 'В источнике нет пригодных timestamp’ов'
+          }
+          data-testid="tempo-real"
+        >
+          реал
+        </button>
+      </div>
 
       <div className="speeds">
         {SPEEDS.map((value) => (
