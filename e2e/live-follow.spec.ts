@@ -129,6 +129,9 @@ async function openLiveSession(page: Page) {
 async function pause(page: Page) {
   const toggle = page.getByTestId('play-toggle')
   if ((await toggle.textContent())?.includes('❚❚')) await toggle.click()
+  // Дожидаемся, пока пауза доедет до состояния: иначе live-обновление может
+  // прийти раньше и продолжить воспроизведение вместо счётчика новых шагов.
+  await expect(toggle).toHaveText('▶')
 }
 
 async function seek(page: Page, value: number) {

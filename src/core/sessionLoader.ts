@@ -3,6 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { buildOpencodeSnapshotPlan, type OpencodeRawSession } from './adapters/opencode'
 import { createClaudeDemoSession } from './demo/claudeDemo'
 import { createBigDemoSession } from './demo/bigDemoSession'
+import { createBigWriteDemoSession } from './demo/bigWriteDemoSession'
 import { createDemoSession, createLegacyDemoSession } from './demo/demoSession'
 import {
   asOptionalString,
@@ -350,6 +351,10 @@ export function createLegacyDemoRequest(): PrepareRequest {
 
 export function createBigDemoRequest(): PrepareRequest {
   return { kind: 'session', session: createBigDemoSession() }
+}
+
+export function createBigWriteDemoRequest(): PrepareRequest {
+  return { kind: 'session', session: createBigWriteDemoSession() }
 }
 
 export { parseGenericSession, parseSessionText } from './adapters/generic'

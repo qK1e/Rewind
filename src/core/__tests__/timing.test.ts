@@ -31,6 +31,10 @@ function writeEvent(content: string): SessionEvent {
   }
 }
 
+function messageEvent(text: string): SessionEvent {
+  return { kind: 'assistant_message', id: 'message', ts: 0, text }
+}
+
 describe('isConsoleEvent', () => {
   it('detects only bash tool calls', () => {
     expect(isConsoleEvent(bashEvent('ok'))).toBe(true)
@@ -56,13 +60,41 @@ describe('buildSchedule console timing', () => {
     expect(shortStep.revealMs).toBe(longStep.revealMs)
   })
 
-  it('keeps the cinematic duration for non-console steps', () => {
+  it('keeps the cinematic duration for non-write steps', () => {
     const content = 'x'.repeat(4000)
-    const [step] = buildSchedule([writeEvent(content)])
+    const [step] = buildSchedule([messageEvent(content)])
 
     expect(step.durationMs).toBe(estimateDuration(content, DEFAULT_TIMING))
     expect(step.durationMs).toBeGreaterThan(400)
     expect(step.revealMs).toBe(step.durationMs)
+  })
+
+  it('caps the duration of a large write step', () => {
+    const content = 'x'.repeat(500_000)
+    const [step] = buildSchedule([writeEvent(content)])
+
+    expect(step.durationMs).toBe(DEFAULT_TIMING.writeStepMaxMs)
+    expect(step.revealMs).toBe(step.durationMs)
+  })
+
+  it('keeps write duration proportional to the content below the cap', () => {
+    const [shortStep] = buildSchedule([writeEvent('x'.repeat(50))])
+    const [longStep] = buildSchedule([writeEvent('x'.repeat(100))])
+
+    expect(shortStep.durationMs).toBe(estimateDuration('x'.repeat(50), DEFAULT_TIMING))
+    expect(longStep.durationMs).toBe(estimateDuration('x'.repeat(100), DEFAULT_TIMING))
+    expect(longStep.durationMs).toBeGreaterThan(shortStep.durationMs)
+    expect(shortStep.durationMs).toBeLessThanOrEqual(DEFAULT_TIMING.writeStepMaxMs)
+  })
+
+  it('caps a write step in real mode as well', () => {
+    const events: SessionEvent[] = [
+      writeEvent('x'.repeat(500_000)),
+      { ...messageEvent('next'), ts: 60_000 },
+    ]
+    const [step] = buildSchedule(events, { ...DEFAULT_TIMING, mode: 'real' })
+
+    expect(step.durationMs).toBe(DEFAULT_TIMING.writeStepMaxMs)
   })
 
   it('caps the reveal window in real mode without shortening the real gap', () => {
