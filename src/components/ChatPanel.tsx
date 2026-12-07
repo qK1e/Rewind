@@ -312,6 +312,11 @@ export function ChatPanel({
     <BlockFocusModal
       event={focusedBlock.event}
       conflict={focusedBlock.conflict}
+      notes={notes}
+      noteReadOnly={noteReadOnly}
+      noteLimitReached={noteLimitReached}
+      onSaveNote={onSaveNote}
+      onDeleteNote={onDeleteNote}
       onClose={closeFocus}
     />
   ) : null

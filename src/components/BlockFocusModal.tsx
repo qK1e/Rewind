@@ -1,10 +1,17 @@
 import { useEffect, useRef } from 'react'
-import type { SessionEvent } from '../core/model'
+import type { Note, SessionEvent } from '../core/model'
+import { stepNotes } from '../core/notes/notes'
 import { BlockContent } from './BlockContent'
+import { NoteThread } from './NoteThread'
 
 export interface BlockFocusModalProps {
   event: SessionEvent
   conflict: boolean
+  notes?: readonly Note[]
+  noteReadOnly?: boolean
+  noteLimitReached?: boolean
+  onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
+  onDeleteNote?: (noteId: string) => void
   onClose: () => void
 }
 
@@ -20,7 +27,16 @@ function blockClassName(event: SessionEvent): string {
   return `${kind}${event.agent?.path ? ' is-subagent' : ''}`
 }
 
-export function BlockFocusModal({ event, conflict, onClose }: BlockFocusModalProps) {
+export function BlockFocusModal({
+  event,
+  conflict,
+  notes,
+  noteReadOnly = false,
+  noteLimitReached = false,
+  onSaveNote,
+  onDeleteNote,
+  onClose,
+}: BlockFocusModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
@@ -77,6 +93,19 @@ export function BlockFocusModal({ event, conflict, onClose }: BlockFocusModalPro
     }
   }, [])
 
+  const rowNotes = notes ? stepNotes(notes, event.id) : []
+  const noteThread =
+    notes && (rowNotes.length > 0 || (!noteReadOnly && onSaveNote)) ? (
+      <NoteThread
+        notes={rowNotes}
+        readOnly={noteReadOnly}
+        limitReached={noteLimitReached}
+        testId="focus-note-thread"
+        onSave={(noteId, text) => onSaveNote?.(event.id, noteId, text)}
+        onDelete={onDeleteNote}
+      />
+    ) : null
+
   return (
     <div
       className="block-focus-overlay"
@@ -111,8 +140,14 @@ export function BlockFocusModal({ event, conflict, onClose }: BlockFocusModalPro
         </div>
         <div className="block-focus-content">
           <div className={`focus-block ${blockClassName(event)}`}>
-            <BlockContent event={event} conflict={conflict} fraction={1} />
+            <BlockContent
+              event={event}
+              conflict={conflict}
+              fraction={1}
+              noteCount={rowNotes.length}
+            />
           </div>
+          {noteThread ? <div className="block-focus-notes">{noteThread}</div> : null}
         </div>
       </div>
     </div>
