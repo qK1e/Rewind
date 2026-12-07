@@ -153,7 +153,7 @@ npm --prefix share start
 # http://localhost:8080
 ```
 
-Адрес сервиса для приложения задаётся через `VITE_SHARE_BASE_URL` при сборке или вводится в диалоге «Поделиться». В Docker используется `docker compose -f share/docker-compose.yml up --build`.
+По умолчанию приложение публикует сессии на официальный сервис `https://rewind.palych.site`. Адрес можно переопределить через `VITE_SHARE_BASE_URL` при сборке или в диалоге «Поделиться»; сохранённый в диалоге адрес важнее адреса по умолчанию. В Docker используется `docker compose -f share/docker-compose.yml up --build`.
 
 - [share/README.md](share/README.md) — сам сервис, API, хранилище, конфигурация и тесты.
 - [docs/SHARING.md](docs/SHARING.md) — публикация из приложения, санитизация, развёртывание и эксплуатация.

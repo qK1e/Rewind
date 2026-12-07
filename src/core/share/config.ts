@@ -52,7 +52,9 @@ function readEnvBaseUrl(): string {
   }
 }
 
-const DEFAULT_BASE_URL = readEnvBaseUrl()
+const OFFICIAL_SHARE_BASE_URL = 'https://rewind.palych.site'
+
+const DEFAULT_BASE_URL = readEnvBaseUrl() || OFFICIAL_SHARE_BASE_URL
 
 function readStorage(storage: Storage | null | undefined, key: string): string | null {
   if (!storage) return null

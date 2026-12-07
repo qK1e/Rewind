@@ -3,6 +3,7 @@ import {
   SHARE_BASE_URL_STORAGE_KEY,
   SHARE_UPLOAD_TOKEN_STORAGE_KEY,
   ShareConfigError,
+  defaultShareBaseUrl,
   loadShareBaseUrl,
   loadShareUploadToken,
   normalizeShareBaseUrl,
@@ -74,9 +75,14 @@ describe('normalizeShareBaseUrl', () => {
 })
 
 describe('хранение настроек', () => {
+  it('использует официальный сервер, пока переопределения нет', () => {
+    const storage = new MemoryStorage()
+    expect(defaultShareBaseUrl()).toBe('https://rewind.palych.site')
+    expect(loadShareBaseUrl(storage)).toBe('https://rewind.palych.site')
+  })
+
   it('переопределяет адрес из localStorage', () => {
     const storage = new MemoryStorage()
-    expect(loadShareBaseUrl(storage)).toBe('')
 
     saveShareBaseUrl('https://custom.example/', storage)
     expect(storage.getItem(SHARE_BASE_URL_STORAGE_KEY)).toBe('https://custom.example')
@@ -86,7 +92,7 @@ describe('хранение настроек', () => {
   it('игнорирует некорректное переопределение', () => {
     const storage = new MemoryStorage()
     storage.setItem(SHARE_BASE_URL_STORAGE_KEY, 'ftp://broken')
-    expect(loadShareBaseUrl(storage)).toBe('')
+    expect(loadShareBaseUrl(storage)).toBe('https://rewind.palych.site')
   })
 
   it('удаляет переопределение при пустом адресе', () => {
