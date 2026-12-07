@@ -235,6 +235,19 @@ export function sanitizeSession(session: Session): Session {
   if (sanitized.fsDeltas) {
     sanitized.fsDeltas = sanitizeDeltas(sanitized.fsDeltas, projectRoot)
   }
+  if (sanitized.notes) {
+    sanitized.notes = sanitized.notes.map((note) => ({
+      ...note,
+      target:
+        note.target.kind === 'change'
+          ? {
+              ...note.target,
+              path: sanitizeSessionPath(note.target.path, projectRoot),
+            }
+          : note.target,
+      text: sanitizeText(note.text, replacements, projectRoot),
+    }))
+  }
   if (sanitized.reconstruction?.reason !== undefined) {
     sanitized.reconstruction = {
       status: 'unavailable',

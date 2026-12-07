@@ -361,6 +361,10 @@ export function ShareDialog({
                 <dd>{stepCount ?? session.events.length}</dd>
               </div>
               <div>
+                <dt>Заметок</dt>
+                <dd data-testid="share-notes">{sharePayload.notes?.length ?? 0}</dd>
+              </div>
+              <div>
                 <dt>Размер</dt>
                 <dd data-testid="share-size">
                   {formatBytes(bytes)}
@@ -370,9 +374,9 @@ export function ShareDialog({
             </dl>
 
             <p className="share-warning" data-testid="share-warning">
-              Любой, у кого есть ссылка, сможет открыть эту сессию целиком: сообщения, код и
-              вывод команд. Секреты в тексте сессии не распознаются автоматически. Ссылку можно
-              отозвать, а срок её жизни ограничен.
+              Любой, у кого есть ссылка, сможет открыть эту сессию целиком: сообщения, код, вывод
+              команд и заметки. Секреты в тексте сессии не распознаются автоматически. Ссылку
+              можно отозвать, а срок её жизни ограничен.
             </p>
 
             {!sizeCheck.ok ? (

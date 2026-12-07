@@ -1,7 +1,9 @@
 import { memo, useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
-import type { SessionEvent } from '../core/model'
+import type { Note, SessionEvent } from '../core/model'
+import { stepNotes } from '../core/notes/notes'
 import { BlockContent } from './BlockContent'
+import { NoteThread } from './NoteThread'
 
 export interface ChatRowProps {
   index: number
@@ -13,6 +15,11 @@ export interface ChatRowProps {
   fraction: number
   highlightQuery?: string
   highlightPhrase?: boolean
+  notes?: readonly Note[]
+  noteReadOnly?: boolean
+  noteLimitReached?: boolean
+  onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
+  onDeleteNote?: (noteId: string) => void
   onSelect: (index: number) => void
   onExpand?: (event: SessionEvent, conflict: boolean) => void
   onMeasure?: (id: string, index: number, height: number, element: HTMLElement) => void
@@ -29,6 +36,11 @@ export const ChatRow = memo(function ChatRow({
   fraction,
   highlightQuery,
   highlightPhrase = false,
+  notes,
+  noteReadOnly = false,
+  noteLimitReached = false,
+  onSaveNote,
+  onDeleteNote,
   onSelect,
   onExpand,
   onMeasure,
@@ -64,6 +76,19 @@ export const ChatRow = memo(function ChatRow({
   const selectStep = isActive ? undefined : () => onSelect(index)
   const selectTitle = isActive ? undefined : 'Перейти к шагу'
   const expand = onExpand ? () => onExpand(event, conflict) : undefined
+  const rowNotes = notes ? stepNotes(notes, event.id) : []
+  const noteThread =
+    notes && (rowNotes.length > 0 || (!noteReadOnly && onSaveNote)) ? (
+      <NoteThread
+        notes={rowNotes}
+        readOnly={noteReadOnly}
+        limitReached={noteLimitReached}
+        testId="step-note-thread"
+        onSave={(noteId, text) => onSaveNote?.(event.id, noteId, text)}
+        onDelete={onDeleteNote}
+      />
+    ) : null
+  const noteCount = rowNotes.length
 
   if (event.kind === 'user_message') {
     return (
@@ -80,8 +105,10 @@ export const ChatRow = memo(function ChatRow({
           fraction={fraction}
           highlightQuery={highlightQuery}
           highlightPhrase={highlightPhrase}
+          noteCount={noteCount}
           onExpand={expand}
         />
+        {noteThread}
       </div>
     )
   }
@@ -101,8 +128,10 @@ export const ChatRow = memo(function ChatRow({
           fraction={fraction}
           highlightQuery={highlightQuery}
           highlightPhrase={highlightPhrase}
+          noteCount={noteCount}
           onExpand={expand}
         />
+        {noteThread}
       </div>
     )
   }
@@ -122,8 +151,10 @@ export const ChatRow = memo(function ChatRow({
           fraction={fraction}
           highlightQuery={highlightQuery}
           highlightPhrase={highlightPhrase}
+          noteCount={noteCount}
           onExpand={expand}
         />
+        {noteThread}
       </div>
     )
   }
@@ -140,10 +171,12 @@ export const ChatRow = memo(function ChatRow({
         event={event}
         conflict={conflict}
         fraction={fraction}
+        noteCount={noteCount}
         onExpand={expand}
         outputRef={isActive ? outputRef : undefined}
         onOutputScroll={isActive ? onOutputScroll : undefined}
       />
+      {noteThread}
     </div>
   )
 })

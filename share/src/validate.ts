@@ -44,6 +44,12 @@ export function validatePublishBody(
     return { ok: false, code: 'invalid_payload', message: 'Поле session.events должно быть массивом' }
   }
 
+  // Заметки — необязательное расширение: payload без них остаётся валидным,
+  // а при наличии поле должно быть массивом, чтобы не ломать чтение формы.
+  if (session.notes !== undefined && !Array.isArray(session.notes)) {
+    return { ok: false, code: 'invalid_payload', message: 'Поле session.notes должно быть массивом' }
+  }
+
   const requestedTtl = body.ttlDays ?? options.defaultTtlDays
   if (
     typeof requestedTtl !== 'number' ||

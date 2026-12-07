@@ -50,11 +50,25 @@ export interface SessionReconstruction {
   reason?: string
 }
 
+export type NoteTarget =
+  | { kind: 'step'; eventId: string }
+  | { kind: 'change'; eventId: string; path: string }
+
+/** Пользовательская заметка к шагу или изменению файла внутри шага. */
+export interface Note {
+  id: string
+  target: NoteTarget
+  text: string
+  createdAt: number
+  updatedAt: number
+}
+
 export interface Session extends SessionMeta {
   version: typeof SESSION_FORMAT_VERSION
   events: SessionEvent[]
   fsDeltas?: FsDelta[]
   reconstruction?: SessionReconstruction
+  notes?: Note[]
 }
 
 interface EventBase {

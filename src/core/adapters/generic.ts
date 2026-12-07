@@ -16,6 +16,7 @@ import {
   type ToolPatch,
   type ToolStatus,
 } from '../model'
+import { coerceNotes } from '../notes/notes'
 
 const SESSION_SOURCES: SessionSource[] = ['opencode', 'codex', 'claude', 'generic']
 
@@ -213,6 +214,7 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
       ? firstUser.text.split('\n')[0].slice(0, 80)
       : 'Imported session'
   const fsDeltas = coerceFsDeltas(record.fsDeltas)
+  const notes = coerceNotes(record.notes)
   const reconstruction =
     isRecord(record.reconstruction) && record.reconstruction.status === 'unavailable'
       ? {
@@ -231,6 +233,7 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
     updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : events.at(-1)?.ts,
     events,
     ...(fsDeltas.length > 0 ? { fsDeltas } : {}),
+    ...(notes.length > 0 ? { notes } : {}),
     ...(reconstruction ? { reconstruction } : {}),
   }
 }

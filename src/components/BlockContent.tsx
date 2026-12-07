@@ -14,6 +14,7 @@ export interface BlockContentProps {
   fraction: number
   highlightQuery?: string
   highlightPhrase?: boolean
+  noteCount?: number
   onExpand?: () => void
   outputRef?: RefObject<HTMLPreElement | null>
   onOutputScroll?: () => void
@@ -54,12 +55,29 @@ function ExpandButton({ onExpand }: { onExpand: () => void }) {
   )
 }
 
+function NoteBadge({ count }: { count: number }) {
+  const label = count === 1 ? '1 заметка у шага' : `${count} заметок у шага`
+  return (
+    <span
+      className="note-badge"
+      role="note"
+      tabIndex={0}
+      aria-label={label}
+      title={label}
+      data-testid="step-note-badge"
+    >
+      <span aria-hidden="true">✦</span> {count}
+    </span>
+  )
+}
+
 export function BlockContent({
   event,
   conflict,
   fraction,
   highlightQuery,
   highlightPhrase = false,
+  noteCount = 0,
   onExpand,
   outputRef,
   onOutputScroll,
@@ -77,6 +95,7 @@ export function BlockContent({
         <div className="block-head">
           <span className="bubble-label">{agent ? 'Задача' : 'Вы'}</span>
           {agent ? <span className="agent-badge">{agent}</span> : null}
+          {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
           {expand}
         </div>
         <p>{renderHighlighted(revealText(event.text, fraction), highlightQuery, highlightPhrase)}</p>
@@ -90,6 +109,7 @@ export function BlockContent({
         <div className="block-head">
           <span className="bubble-label">Агент</span>
           {agent ? <span className="agent-badge">{agent}</span> : null}
+          {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
           {expand}
         </div>
         <MarkdownBody
@@ -108,6 +128,7 @@ export function BlockContent({
         <div className="block-head">
           <span className="reasoning-label">размышление</span>
           {agent ? <span className="agent-badge">{agent}</span> : null}
+          {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
           {expand}
         </div>
         <p>{renderHighlighted(revealText(event.text, fraction), highlightQuery, highlightPhrase)}</p>
@@ -143,6 +164,7 @@ export function BlockContent({
         <span className={`status ${event.status}${conflict ? ' conflict' : ''}`}>
           {conflict ? 'конфликт' : event.status}
         </span>
+        {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
         {expand}
       </div>
       {info.detail ? <div className="tool-detail">{info.detail}</div> : null}

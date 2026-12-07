@@ -8,6 +8,13 @@ export interface StepPosition {
   total: number
 }
 
+export interface NoteMarker {
+  /** Время на текущей шкале воспроизведения. */
+  time: number
+  count: number
+  stepIndex: number
+}
+
 interface TransportBarProps {
   time: number
   frontierTime: number
@@ -44,6 +51,8 @@ interface TransportBarProps {
   newSteps: number
   onToggleLive: () => void
   onSeekToNew: () => void
+  noteMarkers?: readonly NoteMarker[]
+  onNoteMarker?: (stepIndex: number) => void
 }
 
 const SPEEDS = [0.5, 1, 2, 4, 8, 16]
@@ -96,6 +105,8 @@ export function TransportBar({
   newSteps,
   onToggleLive,
   onSeekToNew,
+  noteMarkers = [],
+  onNoteMarker,
 }: TransportBarProps) {
   const total = Math.max(1, totalMs)
   const current = Math.min(frontierTime, totalMs)
@@ -108,6 +119,12 @@ export function TransportBar({
   const handleRailPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (disabled) return
     if (event.target instanceof HTMLInputElement) return
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.timeline-note-marker')
+    ) {
+      return
+    }
     const rect = event.currentTarget.getBoundingClientRect()
     if (rect.width <= 0) return
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
@@ -147,6 +164,27 @@ export function TransportBar({
             className="timeline-retro-span"
             style={{ left: retroPercent, width: retroSpan }}
           />
+          {noteMarkers.map((marker) => {
+            const label = `Шаг ${marker.stepIndex + 1}: ${marker.count} заметок`
+            return (
+              <button
+                key={`${marker.stepIndex}:${marker.time}`}
+                type="button"
+                className="timeline-note-marker"
+                style={{ left: percent(marker.time) }}
+                title={label}
+                aria-label={label}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onNoteMarker?.(marker.stepIndex)
+                }}
+                data-testid="timeline-note-marker"
+              >
+                <span aria-hidden="true">✦{marker.count}</span>
+              </button>
+            )
+          })}
           <input
             className="timeline-range retro-range"
             type="range"

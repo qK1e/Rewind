@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SessionEvent } from '../core/model'
+import type { Note, SessionEvent } from '../core/model'
 import { BlockFocusModal } from './BlockFocusModal'
 
 const actEnvironment = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -25,6 +25,14 @@ const toolEvent: SessionEvent = {
   },
   output: 'полный вывод инструмента',
   agent: { threadId: 'thread-1', path: 'agent/worker' },
+}
+
+const NOTE: Note = {
+  id: 'n1',
+  target: { kind: 'step', eventId: 'tool-1' },
+  text: 'заметка из фокуса',
+  createdAt: 1,
+  updatedAt: 1,
 }
 
 let container: HTMLDivElement
@@ -67,6 +75,39 @@ describe('BlockFocusModal', () => {
     expect(container.textContent).toContain('полный вывод инструмента')
     expect(container.textContent).toContain('old value')
     expect(container.textContent).toContain('new value')
+  })
+
+  it('shows notes and adds a new one from the expanded block', () => {
+    const onSaveNote = vi.fn()
+    act(() => {
+      root.render(
+        <BlockFocusModal
+          event={toolEvent}
+          conflict={false}
+          notes={[NOTE]}
+          onSaveNote={onSaveNote}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('заметка из фокуса')
+    expect(container.querySelector('[data-testid="step-note-badge"]')?.textContent).toContain('1')
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="note-add"]')!.click()
+    })
+    const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="note-input"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+    act(() => {
+      setter?.call(textarea, 'новая заметка')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="note-save"]')!.click()
+    })
+
+    expect(onSaveNote).toHaveBeenCalledWith('tool-1', null, 'новая заметка')
   })
 
   it('closes from the close button, Escape and the backdrop', () => {

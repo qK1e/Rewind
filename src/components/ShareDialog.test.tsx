@@ -87,13 +87,14 @@ function render(
     client?: ShareDialogClient
     initialBaseUrl?: string
     payloadBytes?: number
+    session?: Session
   } = {},
 ): ShareDialogClient {
   const api = overrides.client ?? client()
   act(() => {
     root.render(
       <ShareDialog
-        session={SESSION}
+        session={overrides.session ?? SESSION}
         client={api}
         storage={{ local, session }}
         initialBaseUrl={overrides.initialBaseUrl ?? 'https://share.example'}
@@ -137,6 +138,27 @@ afterEach(() => {
 })
 
 describe('ShareDialog', () => {
+  it('показывает число заметок, которые станут публичными', async () => {
+    render({
+      session: {
+        ...SESSION,
+        notes: [
+          {
+            id: 'n1',
+            target: { kind: 'step', eventId: 'e1' },
+            text: 'заметка',
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+    })
+    await flush()
+
+    expect(element('share-notes').textContent).toBe('1')
+    expect(element('share-warning').textContent).toContain('заметки')
+  })
+
   it('блокирует публикацию без подтверждения', async () => {
     render()
     await flush()
