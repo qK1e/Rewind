@@ -10,11 +10,13 @@ import {
   type FileViewMode,
 } from './components/FileHistoryControls'
 import { FileTree } from './components/FileTree'
+import { NotesDialog } from './components/NotesDialog'
 import { SearchDialog } from './components/SearchDialog'
 import { SessionPicker } from './components/SessionPicker'
 import { ShareSessionButton } from './components/ShareSessionButton'
 import { ShareViewerStatus } from './components/ShareViewerStatus'
 import { TransportBar } from './components/TransportBar'
+import type { NoteMarker } from './components/TransportBar'
 import { UpdateBanner } from './components/UpdateBanner'
 import { VersionButton } from './components/VersionButton'
 import { WhatsNewDialog } from './components/WhatsNewDialog'
@@ -37,7 +39,7 @@ import {
   writeRevealChunk,
   writeRevealContent,
 } from './core/engine/typing'
-import type { SessionMeta } from './core/model'
+import type { Note, NoteTarget, SessionMeta } from './core/model'
 import {
   searchSession,
   type SearchHit,
@@ -92,6 +94,16 @@ import { useAppUpdate } from './hooks/useAppUpdate'
 import { useSharedSession } from './hooks/useSharedSession'
 import { useAppVersion } from './hooks/useAppVersion'
 import { useWhatsNew } from './hooks/useWhatsNew'
+import {
+  MAX_NOTES_PER_SESSION,
+  changeNotes,
+  createNote,
+  fileNoteCounts,
+  mergeNotes,
+  normalizeNoteText,
+  stepNoteCounts,
+} from './core/notes/notes'
+import { readSessionNotes, writeSessionNotes } from './lib/notesStorage'
 import { bundledChangelog } from './lib/changelog'
 import { sessionKey, sessionSourceLabel } from './lib/sessionList'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
@@ -172,6 +184,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
     path: string
     stepIndex: number
   } | null>(null)
+  const [notes, setNotes] = useState<Note[]>([])
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [notesStorageError, setNotesStorageError] = useState<string | null>(null)
+  const notesRef = useRef<Note[]>([])
+  const notesSessionRef = useRef<SessionMeta | null>(null)
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 150)
   const demoRequested = useRef(false)
   const loadController = useRef<AbortController | null>(null)
@@ -211,6 +228,74 @@ function App({ shareId = null }: { shareId?: string | null }) {
 
   useEffect(() => () => stopLive(), [stopLive])
 
+  const commitNotes = useCallback(
+    (next: Note[]) => {
+      notesRef.current = next
+      setNotes(next)
+      const session = notesSessionRef.current
+      if (shareMode || !session) return
+      const ok = writeSessionNotes(session, next)
+      setNotesStorageError(
+        ok
+          ? null
+          : 'Не удалось сохранить заметки локально. Сессия остаётся открытой.',
+      )
+    },
+    [shareMode],
+  )
+
+  // Заметки из payload дополняются более свежими локальными записями.
+  // В режиме ссылки локальное хранилище получателя не читается.
+  const applySessionNotes = useCallback(
+    (session: SessionMeta, fromPayload: readonly Note[] = []) => {
+      notesSessionRef.current = session
+      const next = mergeNotes(fromPayload, shareMode ? [] : readSessionNotes(session))
+      notesRef.current = next
+      setNotes(next)
+      setNotesOpen(false)
+      setNotesStorageError(null)
+    },
+    [shareMode],
+  )
+
+  const saveNote = useCallback(
+    (target: NoteTarget, noteId: string | null, text: string) => {
+      const normalized = normalizeNoteText(text)
+      const current = notesRef.current
+      if (!normalized) {
+        if (noteId) commitNotes(current.filter((note) => note.id !== noteId))
+        return
+      }
+      if (noteId) {
+        const now = Date.now()
+        commitNotes(
+          current.map((note) =>
+            note.id === noteId ? { ...note, text: normalized, updatedAt: now } : note,
+          ),
+        )
+        return
+      }
+      if (current.length >= MAX_NOTES_PER_SESSION) return
+      const note = createNote(target, normalized)
+      if (note) commitNotes([...current, note])
+    },
+    [commitNotes],
+  )
+
+  const deleteNote = useCallback(
+    (noteId: string) => {
+      commitNotes(notesRef.current.filter((note) => note.id !== noteId))
+    },
+    [commitNotes],
+  )
+
+  const saveStepNote = useCallback(
+    (eventId: string, noteId: string | null, text: string) => {
+      saveNote({ kind: 'step', eventId }, noteId, text)
+    },
+    [saveNote],
+  )
+
   const load = useCallback(
     async (
       request: () => PrepareRequest | Promise<PrepareRequest>,
@@ -232,6 +317,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
         const prepared = await prepare(preparedRequest, controller.signal)
         if (controller.signal.aborted) return
         loadSession(prepared)
+        applySessionNotes(prepared.session, prepared.session.notes ?? [])
         setActiveSessionKey(sessionKeyOverride)
         liveOriginRef.current = liveOrigin
         setLiveAvailable(liveOrigin !== null)
@@ -254,7 +340,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
         }
       }
     },
-    [loadSession, stopLive],
+    [loadSession, stopLive, applySessionNotes],
   )
 
   const appliedShareRef = useRef<PreparedSession | null>(null)
@@ -834,6 +920,32 @@ function App({ shareId = null }: { shareId?: string | null }) {
     return changedLineNumbers(files.get(displayPath) ?? '', activeStep.fs.before)
   }, [activeChange, activeDelta, activeStep, displayPath, files])
 
+  const noteFileCounts = useMemo(() => fileNoteCounts(notes), [notes])
+  const noteStepCounts = useMemo(() => stepNoteCounts(notes), [notes])
+  const activeEventId = activeStep?.event.id ?? null
+  const activeChangeNotes = useMemo(
+    () => changeNotes(notes, activeEventId ?? '', displayPath),
+    [notes, activeEventId, displayPath],
+  )
+  const activeFileNoteCount = displayPath ? (noteFileCounts.get(displayPath) ?? 0) : 0
+  const noteLimitReached = notes.length >= MAX_NOTES_PER_SESSION
+  const sessionWithNotes = useMemo(() => {
+    if (!player.session) return null
+    return { ...player.session, notes: notes.length > 0 ? notes : undefined }
+  }, [player.session, notes])
+  const noteMarkers = useMemo<NoteMarker[]>(() => {
+    if (!replay) return []
+    const markers: NoteMarker[] = []
+    replay.steps.forEach((step, index) => {
+      const count = noteStepCounts.get(step.event.id)
+      if (!count) return
+      const time = focusMode ? focusStartOf(focusTimeline, index) : step.startMs
+      if (time === null) return
+      markers.push({ time, count, stepIndex: index })
+    })
+    return markers
+  }, [replay, noteStepCounts, focusMode, focusTimeline])
+
   const fileChanges = useMemo(
     () => (replay ? fileChangeIndices(replay.steps, displayPath) : []),
     [replay, displayPath],
@@ -856,11 +968,15 @@ function App({ shareId = null }: { shareId?: string | null }) {
     if (appliedShareRef.current === shared.state.prepared) return
     appliedShareRef.current = shared.state.prepared
     loadSession(shared.state.prepared)
+    applySessionNotes(
+      shared.state.prepared.session,
+      shared.state.prepared.session.notes ?? [],
+    )
     // Страница просмотра открывается на первом шаге: play нажимает зритель.
     pause()
     setActiveSessionKey(null)
     setRenderEpoch((epoch) => epoch + 1)
-  }, [shareMode, shared.state, loadSession, pause])
+  }, [shareMode, shared.state, loadSession, pause, applySessionNotes])
   const [stepJumpToken, setStepJumpToken] = useState(0)
 
   // Сжатый таймлайн правок должен учитывать live-обновления: новые правки
@@ -937,6 +1053,14 @@ function App({ shareId = null }: { shareId?: string | null }) {
     [timeForStep, pause, seekActive],
   )
 
+  const jumpToNoteMarker = useCallback(
+    (index: number) => {
+      selectStep(index)
+      bumpStepJump()
+    },
+    [selectStep, bumpStepJump],
+  )
+
   const moveStep = useCallback(
     (direction: -1 | 1): boolean => {
       if (!replay) return false
@@ -1007,6 +1131,44 @@ function App({ shareId = null }: { shareId?: string | null }) {
     setTimeline,
     bumpStepJump,
   ])
+
+  // Переход из списка заметок останавливает воспроизведение и показывает
+  // целевой блок. Заметка вне режима «Только правки» выводит из него,
+  // чтобы шаг не остался скрытым.
+  const navigateToNote = useCallback(
+    (note: Note) => {
+      if (!replay) return
+      const index = replay.steps.findIndex((step) => step.event.id === note.target.eventId)
+      if (index < 0) return
+      pause()
+      const focusTarget = focusStartOf(focusTimeline, index)
+      if (focusMode && focusTarget === null) {
+        const real = replay.steps[index].startMs
+        setFocusEdits(false)
+        setTimeline(null, { current: real, retro: real })
+      } else {
+        const target = focusMode ? focusTarget : replay.steps[index].startMs
+        if (target === null) return
+        seekStep(target)
+      }
+      bumpStepJump()
+      if (note.target.kind === 'change') {
+        setPendingFileSearch({ path: note.target.path, stepIndex: index })
+      } else {
+        setPendingFileSearch(null)
+      }
+      setNotesOpen(false)
+    },
+    [
+      replay,
+      focusMode,
+      focusTimeline,
+      pause,
+      setTimeline,
+      seekStep,
+      bumpStepJump,
+    ],
+  )
 
   useEffect(() => {
     if (!replay) return
@@ -1094,15 +1256,15 @@ function App({ shareId = null }: { shareId?: string | null }) {
             onSelectSession={openSession}
           />
         ) : null}
-        {isTauri && player.session && !shareMode ? (
+        {isTauri && sessionWithNotes && !shareMode ? (
           <ExportSessionButton
-            key={currentSessionKey ?? player.session.id}
-            session={player.session}
+            key={currentSessionKey ?? player.session?.id}
+            session={sessionWithNotes}
           />
         ) : null}
-        {player.session && !shareMode ? (
+        {sessionWithNotes && !shareMode ? (
           <ShareSessionButton
-            session={player.session}
+            session={sessionWithNotes}
             stepCount={replay?.steps.length}
           />
         ) : null}
@@ -1150,6 +1312,22 @@ function App({ shareId = null }: { shareId?: string | null }) {
             <span className="session-source">сессия не загружена</span>
           )}
         </div>
+        {player.session ? (
+          <button
+            type="button"
+            className="notes-toggle"
+            onClick={() => setNotesOpen(true)}
+            disabled={!replay}
+            aria-label={`Заметки: ${notes.length}`}
+            title="Список всех заметок сессии"
+            data-testid="notes-toggle"
+          >
+            <span aria-hidden="true">✦</span> Заметки
+            <span className="count" data-testid="notes-count">
+              {notes.length}
+            </span>
+          </button>
+        ) : null}
         {loading ? (
           <span className="badge typing" data-testid="loading-badge">
             загрузка…
@@ -1219,6 +1397,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
         newSteps={player.newSteps}
         onToggleLive={() => void toggleLive()}
         onSeekToNew={player.seekToNew}
+        noteMarkers={noteMarkers}
+        onNoteMarker={jumpToNoteMarker}
       />
 
       <SearchDialog
@@ -1235,9 +1415,28 @@ function App({ shareId = null }: { shareId?: string | null }) {
         onClose={() => setSearchOpen(false)}
       />
 
+      {notesOpen && player.session ? (
+        <NotesDialog
+          notes={notes}
+          steps={replay?.steps ?? []}
+          readOnly={shareMode}
+          onNavigate={navigateToNote}
+          onClose={() => setNotesOpen(false)}
+        />
+      ) : null}
+
       {error ? (
         <div className="error-banner" data-testid="load-error">
           {error}
+        </div>
+      ) : null}
+      {notesStorageError ? (
+        <div
+          className="notes-storage-warning"
+          role="status"
+          data-testid="notes-storage-warning"
+        >
+          {notesStorageError}
         </div>
       ) : null}
       {liveStatus === 'error' && liveStopped && liveMessage ? (
@@ -1264,6 +1463,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
           resetToken={renderEpoch}
           newSteps={player.newSteps}
           onSeekToNew={player.seekToNew}
+          notes={notes}
+          noteReadOnly={shareMode}
+          noteLimitReached={noteLimitReached}
+          onSaveNote={saveStepNote}
+          onDeleteNote={deleteNote}
         />
 
         <div className="center-column">
@@ -1280,6 +1484,23 @@ function App({ shareId = null }: { shareId?: string | null }) {
             contentUnavailable={patchOnly}
             searchQuery={searchHighlight}
             searchPhrase={searchExact}
+            fileNoteCount={activeFileNoteCount}
+            changeNotes={activeChangeNotes}
+            showChangeNotes={Boolean(
+              displayPath && (activeChange || activeChangeNotes.length > 0),
+            )}
+            changeEditable={Boolean(activeChange && activeEventId && !shareMode)}
+            noteReadOnly={shareMode}
+            noteLimitReached={noteLimitReached}
+            onSaveChangeNote={(noteId, text) => {
+              if (!activeEventId || !displayPath) return
+              saveNote(
+                { kind: 'change', eventId: activeEventId, path: displayPath },
+                noteId,
+                text,
+              )
+            }}
+            onDeleteNote={deleteNote}
             history={
               <FileHistoryControls
                 changeAvailable={activeChange}
@@ -1316,6 +1537,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
             patchOnlyPaths={patchOnlyPaths}
             selectedPath={displayPath}
             activePath={activeFile}
+            noteCounts={noteFileCounts}
             onSelect={(path) => setSelection({ path, autoPath })}
           />
           {!player.session && !shareMode ? (

@@ -11,6 +11,7 @@ interface FileTreeProps {
   selectedPath: string | null
   activePath: string | null
   onSelect: (path: string) => void
+  noteCounts?: ReadonlyMap<string, number>
 }
 
 function splitPath(path: string): { dir: string; name: string } {
@@ -25,6 +26,7 @@ export function FileTree({
   selectedPath,
   activePath,
   onSelect,
+  noteCounts,
 }: FileTreeProps) {
   const scrollRef = useRef<HTMLUListElement>(null)
   const [viewportHeight, setViewportHeight] = useState(0)
@@ -115,17 +117,34 @@ export function FileTree({
     if (path === selectedPath) classes.push('is-selected')
     if (path === activePath) classes.push('is-active')
     const patchOnly = patchOnlyPaths?.has(path) ?? false
+    const noteCount = noteCounts?.get(path) ?? 0
     return (
       <li key={path} data-file-index={index} style={{ height: rowHeight }}>
         <button
           type="button"
           className={classes.join(' ')}
           onClick={() => onSelect(path)}
-          title={patchOnly ? `${path} (доступен только diff)` : path}
+          title={
+            patchOnly
+              ? `${path} (доступен только diff)`
+              : noteCount > 0
+                ? `${path} · заметок: ${noteCount}`
+                : path
+          }
+          aria-label={noteCount > 0 ? `${name}, заметок: ${noteCount}` : undefined}
           data-testid="file-item"
           data-path={path}
         >
           <span className="file-name">{name}</span>
+          {noteCount > 0 ? (
+            <span
+              className="file-note-badge"
+              aria-hidden="true"
+              data-testid="file-note-marker"
+            >
+              <span aria-hidden="true">✦</span> {noteCount}
+            </span>
+          ) : null}
           {patchOnly ? <span className="file-dir">патч</span> : null}
           {dir ? <span className="file-dir">{dir}</span> : null}
         </button>

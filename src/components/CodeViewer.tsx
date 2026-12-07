@@ -1,8 +1,10 @@
-import { lazy, Suspense, useMemo, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
+import type { Note } from '../core/model'
 import { isContentKnown } from '../lib/codePanel'
 import type { DiffStats } from '../lib/diff'
 import { DiffView } from './DiffView'
 import type { FileViewMode } from './FileHistoryControls'
+import { NoteThread } from './NoteThread'
 
 const CodeEditor = lazy(() =>
   import('./CodeEditor').then((module) => ({ default: module.CodeEditor })),
@@ -24,6 +26,14 @@ interface CodeViewerProps {
   searchQuery?: string
   searchPhrase?: boolean
   history?: ReactNode
+  fileNoteCount?: number
+  changeNotes?: readonly Note[]
+  showChangeNotes?: boolean
+  changeEditable?: boolean
+  noteReadOnly?: boolean
+  noteLimitReached?: boolean
+  onSaveChangeNote?: (noteId: string | null, text: string) => void
+  onDeleteNote?: (noteId: string) => void
 }
 
 export function CodeViewer({
@@ -40,7 +50,16 @@ export function CodeViewer({
   searchQuery = '',
   searchPhrase = false,
   history,
+  fileNoteCount = 0,
+  changeNotes,
+  showChangeNotes = false,
+  changeEditable = false,
+  noteReadOnly = false,
+  noteLimitReached = false,
+  onSaveChangeNote,
+  onDeleteNote,
 }: CodeViewerProps) {
+  const [changeEditorOpen, setChangeEditorOpen] = useState(false)
   const changeView = before !== null
   const activeMode: FileViewMode = changeView ? mode : 'after'
   const content =
@@ -70,11 +89,53 @@ export function CodeViewer({
         {showDiff && diffText ? <span className="badge diff">unified diff</span> : null}
         {diff && diff.added > 0 ? <span className="badge add">+{diff.added}</span> : null}
         {diff && diff.removed > 0 ? <span className="badge del">−{diff.removed}</span> : null}
+        {fileNoteCount > 0 ? (
+          <span
+            className="note-badge"
+            role="note"
+            tabIndex={0}
+            aria-label={`Заметок к файлу: ${fileNoteCount}`}
+            title={`Заметок к файлу: ${fileNoteCount}`}
+            data-testid="file-note-badge"
+          >
+            <span aria-hidden="true">✦</span> {fileNoteCount}
+          </span>
+        ) : null}
+        {path && showChangeNotes && changeEditable && !changeEditorOpen && (changeNotes?.length ?? 0) === 0 ? (
+          <button
+            type="button"
+            className="note-add note-add-header"
+            onClick={() => setChangeEditorOpen(true)}
+            aria-label="Добавить заметку к изменению"
+            data-testid="change-note-add"
+          >
+            <span aria-hidden="true">✎</span> Заметка
+          </button>
+        ) : null}
         {history}
         {path && !showDiff && contentKnown ? (
           <span className="code-meta">{lineCount} строк</span>
         ) : null}
       </div>
+
+      {path && showChangeNotes && ((changeNotes?.length ?? 0) > 0 || changeEditorOpen) ? (
+        <div className="code-notes">
+          <NoteThread
+            notes={changeNotes ?? []}
+            readOnly={noteReadOnly}
+            editable={changeEditable}
+            initialEditing={changeEditorOpen && (changeNotes?.length ?? 0) === 0}
+            limitReached={noteLimitReached}
+            addLabel="Заметка к изменению"
+            testId="change-note-thread"
+            onSave={(noteId, text) => {
+              onSaveChangeNote?.(noteId, text)
+              setChangeEditorOpen(false)
+            }}
+            onDelete={onDeleteNote}
+          />
+        </div>
+      ) : null}
 
       {path ? (
         showUnavailable ? (

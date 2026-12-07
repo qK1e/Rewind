@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReplayStep } from '../core/engine/replay'
 import { isConsoleStep, revealFraction } from '../core/engine/replay'
-import type { SessionEvent } from '../core/model'
+import type { Note, SessionEvent } from '../core/model'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { windowRange } from '../lib/windowRange'
 import { BlockFocusModal } from './BlockFocusModal'
@@ -34,6 +34,11 @@ interface ChatPanelProps {
   emptyHint?: string
   highlightQuery?: string
   highlightPhrase?: boolean
+  notes?: readonly Note[]
+  noteReadOnly?: boolean
+  noteLimitReached?: boolean
+  onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
+  onDeleteNote?: (noteId: string) => void
   onStepSelect: (index: number) => void
   onPause: () => void
   onPlay: () => void
@@ -59,6 +64,11 @@ export function ChatPanel({
   emptyHint = 'Нажмите Play, чтобы начать.',
   highlightQuery,
   highlightPhrase = false,
+  notes,
+  noteReadOnly = false,
+  noteLimitReached = false,
+  onSaveNote,
+  onDeleteNote,
   onStepSelect,
   onPause,
   onPlay,
@@ -349,6 +359,11 @@ export function ChatPanel({
         fraction={fraction}
         highlightQuery={highlightQuery}
         highlightPhrase={highlightPhrase}
+        notes={notes}
+        noteReadOnly={noteReadOnly}
+        noteLimitReached={noteLimitReached}
+        onSaveNote={onSaveNote}
+        onDeleteNote={onDeleteNote}
         onSelect={handleStepSelect}
         onExpand={handleExpand}
         onMeasure={range ? handleMeasure : undefined}
