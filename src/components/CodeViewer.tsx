@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, type ReactNode } from 'react'
 import { isContentKnown } from '../lib/codePanel'
 import type { DiffStats } from '../lib/diff'
 import { DiffView } from './DiffView'
@@ -41,7 +41,12 @@ export function CodeViewer({
   const activeMode: FileViewMode = changeView ? mode : 'after'
   const content =
     activeMode === 'before' && before !== null ? before : path ? (files.get(path) ?? '') : ''
-  const lineCount = content.length === 0 ? 0 : content.split('\n').length
+  // Подсчёт строк дорог для больших файлов, а время воспроизведения меняется
+  // на каждом кадре: пересчитываем только при изменении самого содержимого.
+  const lineCount = useMemo(
+    () => (content.length === 0 ? 0 : content.split('\n').length),
+    [content],
+  )
   const showDiff = changeView && activeMode === 'diff'
   const showTyping = typing && activeMode === 'after'
   const showChangedLines = activeMode === 'after' ? changedLines : NO_CHANGED_LINES

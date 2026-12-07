@@ -30,7 +30,12 @@ import {
   sessionChangeIndices,
   type Replay,
 } from './core/engine/replay'
-import { typedContent } from './core/engine/typing'
+import {
+  createWriteReveal,
+  typedContent,
+  writeRevealChunk,
+  writeRevealContent,
+} from './core/engine/typing'
 import type { SessionMeta } from './core/model'
 import { isContentKnown, resolveDisplayPath } from './lib/codePanel'
 import { buildUnifiedDiff, changedLineNumbers, unifiedDiffStats } from './lib/diff'
@@ -46,6 +51,7 @@ import {
 } from './lib/editsFocus'
 import {
   createBigDemoRequest,
+  createBigWriteDemoRequest,
   createClaudeDemoRequest,
   createCodexSessionRequest,
   createDemoRequest,
@@ -256,7 +262,9 @@ function App({ shareId = null }: { shareId?: string | null }) {
             ? createLegacyDemoRequest
             : demo === 'big'
               ? createBigDemoRequest
-              : createDemoRequest,
+              : demo === 'big-write'
+                ? createBigWriteDemoRequest
+                : createDemoRequest,
       )
     })
   }, [load, shareId])
@@ -466,6 +474,35 @@ function App({ shareId = null }: { shareId?: string | null }) {
       : 0
     : frontierIndex + 1
 
+  // Большой write раскрывается порциями: план строится один раз на шаг,
+  // поэтому между границами порций строка содержимого не меняется.
+  const writeReveal = useMemo(() => {
+    if (!activeStep?.fs) return null
+    const mutation = activeStep.fs
+    const event = activeStep.event
+    if (event.kind !== 'tool' || event.tool.name !== 'write_file') return null
+    const delta = deltaFileForPath(activeStep.fsDelta, mutation.path)
+    const before = delta ? (delta.before ?? '') : mutation.before
+    const after = delta ? (delta.after ?? '') : mutation.after
+    return createWriteReveal(before, after)
+  }, [activeStep])
+  const writeChunk = writeReveal ? writeRevealChunk(writeReveal, fraction) : 0
+  const writeSlice = useMemo(
+    () => (writeReveal ? writeRevealContent(writeReveal, writeChunk) : null),
+    [writeReveal, writeChunk],
+  )
+
+  const fsContent = useMemo(() => {
+    if (!activeStep?.fs) return null
+    const mutation = activeStep.fs
+    if (writeSlice) return writeSlice.content
+    const delta = deltaFileForPath(activeStep.fsDelta, mutation.path)
+    const before = delta ? (delta.before ?? '') : mutation.before
+    const after = delta ? (delta.after ?? '') : mutation.after
+    const settled = fraction >= 1 || (!player.playing && fraction === 0)
+    return settled ? after : typedContent(before, after, fraction)
+  }, [activeStep, writeSlice, fraction, player.playing])
+
   const files = useMemo(() => {
     if (!replay) return new Map<string, string>()
     const base = filesAt(replay, activeIndex < 0 ? 0 : activeIndex)
@@ -475,16 +512,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
     if (activeStep?.fsDelta) {
       applyFsDelta(base, activeStep.fsDelta)
     }
-    if (activeStep?.fs) {
-      const delta = deltaFileForPath(activeStep.fsDelta, activeStep.fs.path)
-      const before = delta ? (delta.before ?? '') : activeStep.fs.before
-      const after = delta ? (delta.after ?? '') : activeStep.fs.after
-      const settled = fraction >= 1 || (!player.playing && fraction === 0)
-      const content = settled ? after : typedContent(before, after, fraction)
-      base.set(activeStep.fs.path, content)
+    if (activeStep?.fs && fsContent !== null) {
+      base.set(activeStep.fs.path, fsContent)
     }
     return base
-  }, [replay, activeIndex, activeStep, fraction, player.playing])
+  }, [replay, activeIndex, activeStep, fsContent])
 
   const bashIndex = findLastBashIndex(replay, activeIndex)
   const bashStep = replay && bashIndex >= 0 ? replay.steps[bashIndex] : null

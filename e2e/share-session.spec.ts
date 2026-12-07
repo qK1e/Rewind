@@ -6,7 +6,9 @@ import { createDemoSession } from '../src/core/demo/demoSession'
 import { buildReplay } from '../src/core/engine/replay'
 import { buildSharePayload } from '../src/core/share/payload'
 
-const SHARE_ORIGIN = 'http://127.0.0.1:8088'
+const SHARE_ORIGIN =
+  process.env.REWIND_E2E_SHARE_ORIGIN ??
+  `http://127.0.0.1:${process.env.REWIND_E2E_SHARE_PORT ?? 8088}`
 const DEMO_TITLE = 'Demo: add configurable step'
 
 const replay = buildReplay(createDemoSession())
@@ -69,7 +71,9 @@ test('publishes from the UI and opens the session read-only in a new context', a
   await expect(page.getByTestId('share-link')).toBeVisible({ timeout: 30_000 })
 
   const shareUrl = await page.getByTestId('share-link').inputValue()
-  expect(shareUrl).toMatch(/^http:\/\/127\.0\.0\.1:8088\/s\/[A-Za-z0-9_-]{22}$/)
+  expect(shareUrl).toMatch(
+    new RegExp(`^${SHARE_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\/s\\/[A-Za-z0-9_-]{22}$`),
+  )
 
   const viewerContext = await browser.newContext()
   const viewer = await viewerContext.newPage()

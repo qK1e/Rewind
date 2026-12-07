@@ -24,13 +24,20 @@ if (!existsSync(path.join(root, 'dist', 'index.html'))) {
 const dataDir = path.join(root, '.e2e-share-data')
 rmSync(dataDir, { recursive: true, force: true })
 
+const sharePort = process.env.SHARE_PORT || '8088'
+const e2eOrigin = process.env.SHARE_E2E_ORIGIN || 'http://127.0.0.1:1420'
+
 process.env.SHARE_HOST = '127.0.0.1'
-process.env.SHARE_PORT = '8088'
-process.env.SHARE_PUBLIC_URL = 'http://127.0.0.1:8088'
+process.env.SHARE_PORT = sharePort
+process.env.SHARE_PUBLIC_URL = `http://127.0.0.1:${sharePort}`
 process.env.SHARE_STATIC_DIR = path.join(root, 'dist')
 process.env.SHARE_DATA_DIR = dataDir
-process.env.SHARE_ALLOWED_ORIGINS =
-  'http://127.0.0.1:1420,http://localhost:1420,http://tauri.localhost,tauri://localhost'
+process.env.SHARE_ALLOWED_ORIGINS = [
+  e2eOrigin,
+  'http://localhost:1420',
+  'http://tauri.localhost',
+  'tauri://localhost',
+].join(',')
 process.env.SHARE_RATE_LIMIT = '1000'
 
 await import('../share/dist/index.js')

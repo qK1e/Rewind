@@ -10,6 +10,7 @@ export interface TimingOptions {
   maxGapMs: number
   consoleStepMs: number
   consoleRevealMs: number
+  writeStepMaxMs: number
 }
 
 export const DEFAULT_TIMING: TimingOptions = {
@@ -20,6 +21,7 @@ export const DEFAULT_TIMING: TimingOptions = {
   maxGapMs: 4000,
   consoleStepMs: 320,
   consoleRevealMs: 120,
+  writeStepMaxMs: 2400,
 }
 
 export interface ScheduledStep {
@@ -31,6 +33,10 @@ export interface ScheduledStep {
 
 export function isConsoleEvent(event: SessionEvent): boolean {
   return event.kind === 'tool' && event.tool.name === 'bash'
+}
+
+export function isWriteEvent(event: SessionEvent): boolean {
+  return event.kind === 'tool' && event.tool.name === 'write_file'
 }
 
 export function estimateDuration(text: string, options: TimingOptions): number {
@@ -59,6 +65,10 @@ export function buildSchedule(
     } else {
       duration = estimateDuration(eventText(event), options)
     }
+
+    // Большой файл не должен растягивать шаг: пропорциональность объёму
+    // сохраняется только до детерминированного предела.
+    if (isWriteEvent(event)) duration = Math.min(duration, options.writeStepMaxMs)
 
     const revealMs = consoleEvent
       ? Math.min(duration, options.consoleRevealMs)

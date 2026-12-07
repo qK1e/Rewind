@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { basicSetup } from 'codemirror'
 import {
   Compartment,
@@ -114,7 +114,16 @@ interface CodeEditorProps {
   changedLines: readonly number[]
 }
 
-export function CodeEditor({ content, path, typing, changedLines }: CodeEditorProps) {
+/**
+ * Пропсы стабильны между порциями большого write, поэтому memo избавляет
+ * редактор от лишних перерисовок на кадрах, где содержимое не изменилось.
+ */
+export const CodeEditor = memo(function CodeEditor({
+  content,
+  path,
+  typing,
+  changedLines,
+}: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const latest = useRef({ content, path })
@@ -186,4 +195,4 @@ export function CodeEditor({ content, path, typing, changedLines }: CodeEditorPr
   }, [changedLines])
 
   return <div className="cm-host" ref={hostRef} />
-}
+})

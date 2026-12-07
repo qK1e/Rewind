@@ -5,6 +5,13 @@ const pkg = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
 ) as { version: string }
 
+// Порты можно переопределить, чтобы параллельные worktree не занимали один
+// dev-сервер и один share-сервис.
+const port = Number(process.env.REWIND_E2E_PORT ?? 1420)
+const sharePort = Number(process.env.REWIND_E2E_SHARE_PORT ?? 8088)
+const baseURL = `http://127.0.0.1:${port}`
+const shareURL = `http://127.0.0.1:${sharePort}`
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
@@ -16,7 +23,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
   use: {
-    baseURL: 'http://127.0.0.1:1420',
+    baseURL,
     headless: true,
     channel: 'msedge',
     viewport: { width: 1400, height: 900 },
@@ -27,7 +34,7 @@ export default defineConfig({
       cookies: [],
       origins: [
         {
-          origin: 'http://127.0.0.1:1420',
+          origin: baseURL,
           localStorage: [
             { name: 'rewind.lastSeenVersion.v1', value: pkg.version },
           ],
@@ -37,19 +44,23 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'npm run dev',
-      url: 'http://127.0.0.1:1420',
+      command: `npm run dev -- --port ${port} --strictPort`,
+      url: baseURL,
       reuseExistingServer: true,
       timeout: 60_000,
       env: {
-        VITE_SHARE_BASE_URL: 'http://127.0.0.1:8088',
+        VITE_SHARE_BASE_URL: shareURL,
       },
     },
     {
       command: 'node e2e/start-share-server.mjs',
-      url: 'http://127.0.0.1:8088/healthz',
+      url: `${shareURL}/healthz`,
       reuseExistingServer: true,
       timeout: 120_000,
+      env: {
+        SHARE_PORT: String(sharePort),
+        SHARE_E2E_ORIGIN: baseURL,
+      },
     },
   ],
 })
