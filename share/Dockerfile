@@ -8,6 +8,7 @@ RUN npm ci --no-audit --no-fund
 COPY index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
 COPY public ./public
 COPY src ./src
+COPY CHANGELOG.md ./
 ARG VITE_SHARE_BASE_URL=""
 ENV VITE_SHARE_BASE_URL=${VITE_SHARE_BASE_URL}
 RUN npm run build
