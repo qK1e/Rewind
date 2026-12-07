@@ -33,7 +33,6 @@
 | Change | Область |
 | --- | --- |
 | [add-desktop-e2e](../openspec/changes/add-desktop-e2e/proposal.md) | Desktop e2e через `tauri-driver` + msedgedriver |
-| [require-signed-installers](../openspec/changes/require-signed-installers/proposal.md) | Обязательная Authenticode-подпись релизных установщиков |
 
 ## Порядок работы
 
