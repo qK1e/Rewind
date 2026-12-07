@@ -152,6 +152,12 @@ describe('prepareChangelog', () => {
     expect(updated.indexOf('## [Unreleased]')).toBeLessThan(updated.indexOf('## [1.1.0]'))
   })
 
+  it('keeps CRLF style and a single blank line after the new heading', () => {
+    const updated = prepareChangelog(CHANGELOG.replace(/\n/g, '\r\n'), '1.1.0', '2026-12-10')
+    expect(updated).toContain('## [1.1.0] - 2026-12-10\r\n\r\n### Added')
+    expect(updated).not.toContain('\r\n\r\n\r\n')
+  })
+
   it('keeps an existing version section without duplicating it', () => {
     const updated = prepareChangelog(CHANGELOG, '1.0.0', '2026-12-10')
     expect(updated.match(/## \[1\.0\.0\]/g)).toHaveLength(1)

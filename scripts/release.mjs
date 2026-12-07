@@ -145,6 +145,7 @@ export function prepareChangelog(changelog, version, date) {
     fail('В CHANGELOG.md нет секции [Unreleased].')
   }
 
+  const eol = changelog.includes('\r\n') ? '\r\n' : '\n'
   let updated = changelog
   const existing = parseSections(updated).find((section) => section.version === version)
   if (!existing) {
@@ -153,8 +154,8 @@ export function prepareChangelog(changelog, version, date) {
       fail(`Секция [Unreleased] пустая: нечего выпускать как ${version}.`)
     }
     updated = updated.replace(
-      /^##\s+\[Unreleased\][ \t]*\r?\n+/m,
-      `## [Unreleased]\n\n## [${version}] - ${date}\n\n`,
+      /^##\s+\[Unreleased\][^\S\r\n]*(?:\r?\n[ \t]*)+/m,
+      `## [Unreleased]${eol}${eol}## [${version}] - ${date}${eol}${eol}`,
     )
   } else if (!sectionHasNotes(existing)) {
     fail(`Секция [${version}] в CHANGELOG.md пустая.`)
