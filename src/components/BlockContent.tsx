@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
+import type { ReactNode } from 'react'
 import type { RefObject } from 'react'
 import type { SessionEvent } from '../core/model'
 import { revealText } from '../core/engine/typing'
+import { highlightSegments } from '../core/search/sessionSearch'
 import { buildUnifiedDiff } from '../lib/diff'
 import { describeTool } from '../lib/toolInfo'
 
@@ -9,9 +11,28 @@ export interface BlockContentProps {
   event: SessionEvent
   conflict: boolean
   fraction: number
+  highlightQuery?: string
+  highlightPhrase?: boolean
   onExpand?: () => void
   outputRef?: RefObject<HTMLPreElement | null>
   onOutputScroll?: () => void
+}
+
+function renderHighlighted(
+  text: string,
+  query: string | undefined,
+  phrase: boolean,
+): ReactNode {
+  if (!query) return text
+  return highlightSegments(text, query, phrase).map((segment, index) =>
+    segment.match ? (
+      <mark key={index} className="search-match">
+        {segment.text}
+      </mark>
+    ) : (
+      segment.text
+    ),
+  )
 }
 
 function ExpandButton({ onExpand }: { onExpand: () => void }) {
@@ -36,6 +57,8 @@ export function BlockContent({
   event,
   conflict,
   fraction,
+  highlightQuery,
+  highlightPhrase = false,
   onExpand,
   outputRef,
   onOutputScroll,
@@ -55,7 +78,7 @@ export function BlockContent({
           {agent ? <span className="agent-badge">{agent}</span> : null}
           {expand}
         </div>
-        <p>{revealText(event.text, fraction)}</p>
+        <p>{renderHighlighted(revealText(event.text, fraction), highlightQuery, highlightPhrase)}</p>
       </>
     )
   }
@@ -68,7 +91,7 @@ export function BlockContent({
           {agent ? <span className="agent-badge">{agent}</span> : null}
           {expand}
         </div>
-        <p>{revealText(event.text, fraction)}</p>
+        <p>{renderHighlighted(revealText(event.text, fraction), highlightQuery, highlightPhrase)}</p>
       </>
     )
   }
@@ -81,7 +104,7 @@ export function BlockContent({
           {agent ? <span className="agent-badge">{agent}</span> : null}
           {expand}
         </div>
-        <p>{revealText(event.text, fraction)}</p>
+        <p>{renderHighlighted(revealText(event.text, fraction), highlightQuery, highlightPhrase)}</p>
       </>
     )
   }
@@ -117,14 +140,18 @@ export function BlockContent({
         {expand}
       </div>
       {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
-      {cellDiff ? <pre className="tool-output tool-cell-diff">{cellDiff}</pre> : null}
+      {cellDiff ? (
+        <pre className="tool-output tool-cell-diff">
+          {renderHighlighted(cellDiff, highlightQuery, highlightPhrase)}
+        </pre>
+      ) : null}
       {output ? (
         <pre
           className="tool-output"
           ref={outputRef}
           onScroll={onOutputScroll}
         >
-          {output}
+          {renderHighlighted(output, highlightQuery, highlightPhrase)}
         </pre>
       ) : null}
     </>

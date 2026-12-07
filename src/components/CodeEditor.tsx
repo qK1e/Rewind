@@ -6,6 +6,7 @@ import {
   StateEffect,
   StateField,
   type Extension,
+  type Range,
 } from '@codemirror/state'
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
@@ -16,10 +17,52 @@ import { javascript as javascriptLanguage } from '@codemirror/lang-javascript'
 import { json as jsonLanguage } from '@codemirror/lang-json'
 import { markdown as markdownLanguage } from '@codemirror/lang-markdown'
 import { insertEnd, textPatch } from '../core/engine/typing'
+import { findMatchRanges } from '../core/search/sessionSearch'
 
 const languageCompartment = new Compartment()
 
 const setChangedLines = StateEffect.define<readonly number[]>()
+const setSearchQuery = StateEffect.define<{ query: string; phrase: boolean }>()
+
+function searchDecorations(text: string, query: string, phrase: boolean): DecorationSet {
+  const ranges: Array<Range<Decoration>> = findMatchRanges(text, query, phrase).map((range) =>
+    Decoration.mark({ class: 'cm-search-match' }).range(range.start, range.end),
+  )
+  return Decoration.set(ranges, true)
+}
+
+interface SearchFieldState {
+  query: string
+  phrase: boolean
+  decorations: DecorationSet
+}
+
+const searchField = StateField.define<SearchFieldState>({
+  create: () => ({ query: '', phrase: false, decorations: Decoration.none }),
+  update(value, transaction) {
+    let query = value.query
+    let phrase = value.phrase
+    for (const effect of transaction.effects) {
+      if (effect.is(setSearchQuery)) {
+        query = effect.value.query
+        phrase = effect.value.phrase
+      }
+    }
+    if (query === value.query && phrase === value.phrase && !transaction.docChanged) {
+      return {
+        query,
+        phrase,
+        decorations: value.decorations.map(transaction.changes),
+      }
+    }
+    return {
+      query,
+      phrase,
+      decorations: searchDecorations(transaction.state.doc.toString(), query, phrase),
+    }
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
+})
 
 const changedLinesField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -112,17 +155,22 @@ interface CodeEditorProps {
   path: string | null
   typing: boolean
   changedLines: readonly number[]
+  searchQuery?: string
+  searchPhrase?: boolean
 }
 
 /**
  * Пропсы стабильны между порциями большого write, поэтому memo избавляет
  * редактор от лишних перерисовок на кадрах, где содержимое не изменилось.
+ * Поиск передаётся отдельными пропсами и подсвечивается эффектом CodeMirror.
  */
 export const CodeEditor = memo(function CodeEditor({
   content,
   path,
   typing,
   changedLines,
+  searchQuery = '',
+  searchPhrase = false,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -147,6 +195,7 @@ export const CodeEditor = memo(function CodeEditor({
           EditorView.editable.of(false),
           languageCompartment.of(languageFor(latest.current.path)),
           changedLinesField,
+          searchField,
         ],
       }),
       parent: host,
@@ -193,6 +242,17 @@ export const CodeEditor = memo(function CodeEditor({
     if (!view) return
     view.dispatch({ effects: setChangedLines.of(changedLines) })
   }, [changedLines])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({ effects: setSearchQuery.of({ query: searchQuery, phrase: searchPhrase }) })
+    const first = findMatchRanges(view.state.doc.toString(), searchQuery, searchPhrase)[0]
+    if (!first) return
+    view.dispatch({
+      effects: EditorView.scrollIntoView(first.start, { y: 'center', yMargin: 24 }),
+    })
+  }, [searchQuery, searchPhrase, path])
 
   return <div className="cm-host" ref={hostRef} />
 })

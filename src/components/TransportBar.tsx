@@ -21,6 +21,8 @@ interface TransportBarProps {
   focusAvailable: boolean
   focusActive: boolean
   onToggleFocus: () => void
+  searchAvailable: boolean
+  onOpenSearch: () => void
   stepMode: boolean
   stepAvailable: boolean
   onToggleStep: () => void
@@ -71,6 +73,8 @@ export function TransportBar({
   focusAvailable,
   focusActive,
   onToggleFocus,
+  searchAvailable,
+  onOpenSearch,
   stepMode,
   stepAvailable,
   onToggleStep,
@@ -220,6 +224,18 @@ export function TransportBar({
         data-testid="focus-edits"
       >
         Только правки
+      </button>
+
+      <button
+        type="button"
+        className="focus-toggle search-toggle"
+        onClick={onOpenSearch}
+        disabled={disabled || !searchAvailable}
+        title="Поиск по диалогу и файлам (Ctrl+F)"
+        aria-keyshortcuts="Control+F"
+        data-testid="search-toggle"
+      >
+        Поиск
       </button>
 
       <button

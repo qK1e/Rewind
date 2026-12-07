@@ -21,6 +21,8 @@ interface CodeViewerProps {
   before: string | null
   diffText: string | null
   contentUnavailable?: boolean
+  searchQuery?: string
+  searchPhrase?: boolean
   history?: ReactNode
 }
 
@@ -35,6 +37,8 @@ export function CodeViewer({
   before,
   diffText,
   contentUnavailable = false,
+  searchQuery = '',
+  searchPhrase = false,
   history,
 }: CodeViewerProps) {
   const changeView = before !== null
@@ -104,6 +108,8 @@ export function CodeViewer({
                   path={path}
                   typing={showTyping}
                   changedLines={showChangedLines}
+                  searchQuery={searchQuery}
+                  searchPhrase={searchPhrase}
                 />
               </Suspense>
             )}
