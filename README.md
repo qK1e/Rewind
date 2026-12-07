@@ -196,7 +196,7 @@ npm run test:e2e
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-Сейчас в проекте 533 unit-теста, 94 Playwright e2e и 41 Rust-тест. GitHub Actions на `windows-latest` проверяет версии и changelog, выполняет `typecheck`, `lint`, unit-тесты, сборку фронтенда, тесты и smoke share-сервиса, e2e на системном Edge и `cargo test`.
+Сейчас в проекте 547 unit-тестов, 96 Playwright e2e и 41 Rust-тест. GitHub Actions на `windows-latest` проверяет версии и changelog, выполняет `typecheck`, `lint`, unit-тесты, сборку фронтенда, тесты и smoke share-сервиса, e2e на системном Edge и `cargo test`.
 
 ## Релиз
 

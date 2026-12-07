@@ -57,4 +57,48 @@ describe('ChatRow', () => {
     expect(onExpand).toHaveBeenCalledWith(event, false)
     expect(onSelect).not.toHaveBeenCalled()
   })
+
+  it('renders assistant Markdown but keeps user text raw', () => {
+    const userEvent: SessionEvent = {
+      id: 'event-user',
+      ts: 0,
+      kind: 'user_message',
+      text: '**не жирный**',
+    }
+    const assistantEvent: SessionEvent = {
+      id: 'event-assistant',
+      ts: 0,
+      kind: 'assistant_message',
+      text: '**жирный**',
+    }
+
+    act(() => {
+      root.render(
+        <ChatRow
+          index={0}
+          event={userEvent}
+          conflict={false}
+          isActive={false}
+          fraction={1}
+          onSelect={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('.bubble.user')?.textContent).toContain('**не жирный**')
+    expect(container.querySelector('.bubble.user strong')).toBeNull()
+
+    act(() => {
+      root.render(
+        <ChatRow
+          index={1}
+          event={assistantEvent}
+          conflict={false}
+          isActive={false}
+          fraction={1}
+          onSelect={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('.bubble.assistant strong')?.textContent).toBe('жирный')
+  })
 })
