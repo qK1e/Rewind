@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { APP_VERSION } from './appVersion'
 
 test('shows what is new once after the first launch', async ({ page }) => {
   await page.addInitScript(() => {
@@ -11,16 +12,16 @@ test('shows what is new once after the first launch', async ({ page }) => {
 
   const dialog = page.getByTestId('whats-new-dialog')
   await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('v1.0.0')
-  await expect(dialog).toContainText('Воспроизведение сессий opencode')
+  await expect(dialog).toContainText(`v${APP_VERSION}`)
+  await expect(dialog).toContainText(/Added|Changed|Fixed/)
 
   await page.getByTestId('whats-new-close').click()
   await expect(dialog).toBeHidden()
 
   await page.reload()
   await expect(page.getByTestId('whats-new-dialog')).toHaveCount(0)
-  await expect(page.getByTestId('app-version')).toHaveText('v1.0.0')
+  await expect(page.getByTestId('app-version')).toHaveText(`v${APP_VERSION}`)
   expect(
     await page.evaluate(() => localStorage.getItem('rewind.lastSeenVersion.v1')),
-  ).toBe('1.0.0')
+  ).toBe(APP_VERSION)
 })
