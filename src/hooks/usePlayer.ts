@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Replay } from '../core/engine/replay'
+import { retimePosition, retimeReplay, type Replay } from '../core/engine/replay'
+import { DEFAULT_TIMING, hasUsableTimestamps, type TimingMode } from '../core/engine/timing'
 import type { LiveUpdate } from '../core/live/types'
 import type { Session } from '../core/model'
 import type { PreparedSession } from '../core/pipeline/protocol'
@@ -44,11 +45,16 @@ export function usePlayer() {
   const [timelineMs, setTimelineMs] = useState<number | null>(null)
   // Пошаговый режим: воспроизведение останавливается в конце каждого шага.
   const [stepMode, setStepMode] = useState(false)
+  // Темп: постепенная печать (`cinematic`) или timestamp'ы источника (`real`).
+  const [timingMode, setTimingModeState] = useState<TimingMode>('cinematic')
+  // Доступен ли `real`: у источника должны быть пригодные timestamp'ы.
+  const [timingAvailable, setTimingAvailable] = useState(false)
   // Сколько шагов пришло live-обновлением вне активной позиции.
   const [newSteps, setNewSteps] = useState(0)
 
   const cursorsRef = useRef<TimelineCursors>({ current: 0, retro: 0 })
   const speedRef = useRef(1)
+  const timingModeRef = useRef<TimingMode>('cinematic')
   const replayRef = useRef<Replay | null>(null)
   const totalRef = useRef(0)
   const stepModeRef = useRef(false)
@@ -86,6 +92,7 @@ export function usePlayer() {
   }, [])
 
   const loadSession = useCallback((prepared: PreparedSession) => {
+    const usableTimestamps = hasUsableTimestamps(prepared.session)
     cursorsRef.current = { current: 0, retro: 0 }
     replayRef.current = prepared.replay
     totalRef.current = prepared.replay.totalMs
@@ -94,10 +101,13 @@ export function usePlayer() {
     stepEndsRef.current = sessionStepEnds(prepared.replay)
     timelineMsRef.current = null
     newStartRef.current = null
+    timingModeRef.current = 'cinematic'
     setTimelineMs(null)
     setSession(prepared.session)
     setReplay(prepared.replay)
     setStepMode(false)
+    setTimingModeState('cinematic')
+    setTimingAvailable(usableTimestamps)
     setTime(0)
     setFrontierTime(0)
     setNewSteps(0)
@@ -116,20 +126,32 @@ export function usePlayer() {
       const oldTotal = previousReplay?.totalMs ?? 0
       const atEnd =
         cursorsRef.current.current >= oldTotal && cursorsRef.current.retro >= oldTotal
-      const nextReplay: Replay = {
+      const usableTimestamps = hasUsableTimestamps(update.session)
+      // Live-обновление всегда приходит в синтетическом темпе: в реальном
+      // режиме пересобираем его расписание, чтобы не сбросить выбор темпа.
+      const mode: TimingMode =
+        timingModeRef.current === 'real' && usableTimestamps ? 'real' : 'cinematic'
+      const rawReplay: Replay = {
         session: update.session,
         steps: update.steps,
         snapshots: update.snapshots,
         totalMs: update.totalMs,
         finalFiles: update.finalFiles,
       }
+      const nextReplay =
+        mode === 'real' ? retimeReplay(rawReplay, { ...DEFAULT_TIMING, mode }) : rawReplay
 
+      if (mode !== timingModeRef.current) {
+        timingModeRef.current = mode
+        setTimingModeState(mode)
+      }
+      setTimingAvailable(usableTimestamps)
       replayRef.current = nextReplay
       setSession(update.session)
       setReplay(nextReplay)
 
       if (timelineMsRef.current === null) {
-        totalRef.current = update.totalMs
+        totalRef.current = nextReplay.totalMs
         stepEndsRef.current = sessionStepEnds(nextReplay)
       }
 
@@ -141,10 +163,11 @@ export function usePlayer() {
         setNewSteps(0)
       } else {
         applyCursors(clampCursors(cursorsRef.current, totalRef.current))
-        const added = Math.max(0, update.steps.length - previousCount)
+        const added = Math.max(0, nextReplay.steps.length - previousCount)
         if (added > 0) {
           if (newStartRef.current === null) {
-            newStartRef.current = update.steps[previousCount]?.startMs ?? update.totalMs
+            newStartRef.current =
+              nextReplay.steps[previousCount]?.startMs ?? nextReplay.totalMs
           }
           setNewSteps((count) => count + added)
         }
@@ -282,6 +305,41 @@ export function usePlayer() {
     setSpeedState(value)
   }, [])
 
+  /**
+   * Переключает темп без перезапуска: расписание пересобирается, а курсоры
+   * переносятся на тот же шаг с той же долей. Скорость, воспроизведение и
+   * выбранный файл не меняются.
+   */
+  const setTimingMode = useCallback(
+    (mode: TimingMode) => {
+      const current = replayRef.current
+      if (!current || mode === timingModeRef.current) return
+      if (mode === 'real' && !hasUsableTimestamps(current.session)) return
+
+      const next = retimeReplay(current, { ...DEFAULT_TIMING, mode })
+      const currentCursor = retimePosition(current, next, cursorsRef.current.current)
+      const retroCursor = retimePosition(current, next, cursorsRef.current.retro)
+
+      timingModeRef.current = mode
+      replayRef.current = next
+      setTimingModeState(mode)
+      setReplay(next)
+
+      if (timelineMsRef.current === null) {
+        totalRef.current = next.totalMs
+        stepEndsRef.current = sessionStepEnds(next)
+        applyCursors(
+          clampCursors({ current: currentCursor, retro: retroCursor }, next.totalMs),
+        )
+        if (stepModeRef.current && playingRef.current) {
+          const target = stepTargetAt(stepEndsRef.current, cursorsRef.current.retro)
+          stepTargetRef.current = target ? target.end : totalRef.current
+        }
+      }
+    },
+    [applyCursors],
+  )
+
   const restart = useCallback(() => {
     applyCursors({ current: 0, retro: 0 })
     startPlayback()
@@ -344,6 +402,8 @@ export function usePlayer() {
     playing,
     speed,
     stepMode,
+    timingMode,
+    timingAvailable,
     newSteps,
     loadSession,
     applyLiveUpdate,
@@ -359,6 +419,7 @@ export function usePlayer() {
     seekActive,
     seekStep,
     setSpeed,
+    setTimingMode,
     restart,
   }
 }
