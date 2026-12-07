@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { buildOpencodeSnapshotPlan, type OpencodeRawSession } from './adapters/opencode'
+import { detectSessionFormat } from './adapters/detect'
 import { createClaudeDemoSession } from './demo/claudeDemo'
 import { createBigDemoSession } from './demo/bigDemoSession'
 import { createBigWriteDemoSession } from './demo/bigWriteDemoSession'
@@ -250,12 +251,12 @@ export function collectDescendants(
   return result
 }
 
-/** Загружает тексты rollout-файлов Codex и передаёт разбор в pipeline. */
-export async function createCodexSessionRequest(
+/** Собирает запрос Codex из уже прочитанного rollout-файла. */
+async function buildCodexRequest(
   path: string,
+  text: string,
   sessions?: SessionListItem[],
 ): Promise<PrepareRequest> {
-  const text = await fetchText(path)
   const request: PrepareRequest = { kind: 'text', source: 'codex', fileName: path, text }
   if (!sessions) return request
 
@@ -281,6 +282,33 @@ export async function createCodexSessionRequest(
       (child): child is { fileName: string; text: string } => child !== null,
     ),
   }
+}
+
+/** Загружает тексты rollout-файлов Codex и передаёт разбор в pipeline. */
+export async function createCodexSessionRequest(
+  path: string,
+  sessions?: SessionListItem[],
+): Promise<PrepareRequest> {
+  return buildCodexRequest(path, await fetchText(path), sessions)
+}
+
+/**
+ * Собирает запрос из уже прочитанного текста и сам определяет формат.
+ * Используется перетаскиванием, где файл приходит как DOM `File` без пути.
+ */
+export async function createTextSessionRequest(
+  fileName: string,
+  text: string,
+  sessions?: SessionListItem[],
+): Promise<PrepareRequest> {
+  const source = detectSessionFormat(fileName, text)
+  if (source === 'codex') return buildCodexRequest(fileName, text, sessions)
+  return { kind: 'text', source, fileName, text }
+}
+
+/** Читает текст файла сессии через Rust-команду `load_text_session`. */
+export async function readSessionText(path: string): Promise<string> {
+  return fetchText(path)
 }
 
 export async function createSessionRequest(

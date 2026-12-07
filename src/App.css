@@ -1091,6 +1091,40 @@
   font-size: 11px;
 }
 
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: rgba(11, 14, 20, 0.72);
+  border: 2px dashed var(--accent);
+}
+
+.drop-overlay-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 26px;
+  border: 1px solid var(--accent-soft);
+  border-radius: 10px;
+  background: #11161f;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  text-align: center;
+}
+
+.drop-overlay-card strong {
+  color: #e6edf3;
+  font-size: 16px;
+}
+
+.drop-overlay-card span {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
 .update-banner {
   position: fixed;
   right: 18px;

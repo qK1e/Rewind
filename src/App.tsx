@@ -65,14 +65,17 @@ import {
   createLiveSource,
   createOpencodeSessionRequest,
   createSessionRequest,
+  createTextSessionRequest,
   detectSource,
   isTauriRuntime,
   listCodexSessions,
   listOpencodeSessions,
   pickSessionFile,
+  readSessionText,
   sessionKeyId,
   sessionKeySource,
 } from './core/sessionLoader'
+import { detectSessionFormat } from './core/adapters/detect'
 import {
   createLivePoller,
   browserVisibility,
@@ -154,6 +157,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const [sessionsLoading, setSessionsLoading] = useState(isTauri)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [dragActive, setDragActive] = useState(false)
   const [activeSessionKey, setActiveSessionKey] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ path: string; autoPath: string | null } | null>(
     null,
@@ -171,6 +175,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 150)
   const demoRequested = useRef(false)
   const loadController = useRef<AbortController | null>(null)
+  const loadingRef = useRef(false)
   const [liveStatus, setLiveStatus] = useState<LiveStatus>('off')
   const [liveMessage, setLiveMessage] = useState<string | null>(null)
   const [liveStopped, setLiveStopped] = useState(false)
@@ -218,6 +223,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
       setLiveAvailable(false)
       const controller = new AbortController()
       loadController.current = controller
+      loadingRef.current = true
       setLoading(true)
       setError(null)
       try {
@@ -243,6 +249,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
       } finally {
         if (loadController.current === controller) {
           loadController.current = null
+          loadingRef.current = false
           setLoading(false)
         }
       }
@@ -313,6 +320,52 @@ function App({ shareId = null }: { shareId?: string | null }) {
     await load(() => createSessionRequest(path, source, sessions), null, origin)
   }, [load, sessions])
 
+  // Перетаскивание в Tauri приходит с абсолютным путём: читаем его через Rust,
+  // чтобы сохранить происхождение Codex, субагентов и live-источник.
+  const openDroppedPath = useCallback(
+    async (path: string) => {
+      if (loadingRef.current) return
+      try {
+        const text = await readSessionText(path)
+        if (loadingRef.current) return
+        const source = detectSessionFormat(path, text)
+        const origin: LiveSourceDescriptor | null =
+          source === 'codex'
+            ? {
+                source: 'codex',
+                id: path,
+                threadId: sessions.find((session) => session.id === path)?.threadId,
+              }
+            : source === 'claude'
+              ? { source: 'claude', id: path }
+              : null
+        await load(() => createTextSessionRequest(path, text, sessions), null, origin)
+      } catch (cause) {
+        if (isAbortError(cause)) return
+        setError(cause instanceof Error ? cause.message : String(cause))
+      }
+    },
+    [load, sessions],
+  )
+
+  // В браузере и e2e файл приходит как DOM File без пути: читаем текст сами.
+  const importDroppedFile = useCallback(
+    async (file: File) => {
+      if (loadingRef.current) return
+      let text: string
+      try {
+        text = await file.text()
+        if (loadingRef.current) return
+        detectSessionFormat(file.name, text)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+        return
+      }
+      await load(() => createTextSessionRequest(file.name, text, sessions))
+    },
+    [load, sessions],
+  )
+
   const openSession = useCallback(
     (key: string) => {
       const source = sessionKeySource(key)
@@ -336,6 +389,91 @@ function App({ shareId = null }: { shareId?: string | null }) {
     },
     [load, sessions],
   )
+
+  const importDroppedFileRef = useRef(importDroppedFile)
+  const openDroppedPathRef = useRef(openDroppedPath)
+  useEffect(() => {
+    importDroppedFileRef.current = importDroppedFile
+    openDroppedPathRef.current = openDroppedPath
+  }, [importDroppedFile, openDroppedPath])
+
+  useEffect(() => {
+    if (shareMode) return
+    let depth = 0
+    const hasFiles = (event: DragEvent) =>
+      Array.from(event.dataTransfer?.types ?? []).includes('Files')
+
+    const handleDragEnter = (event: DragEvent) => {
+      if (!hasFiles(event)) return
+      event.preventDefault()
+      depth += 1
+      setDragActive(true)
+    }
+    const handleDragOver = (event: DragEvent) => {
+      if (!hasFiles(event)) return
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+    }
+    const handleDragLeave = (event: DragEvent) => {
+      event.preventDefault()
+      depth = Math.max(0, depth - 1)
+      if (depth === 0) setDragActive(false)
+    }
+    const handleDrop = (event: DragEvent) => {
+      if (!hasFiles(event)) return
+      event.preventDefault()
+      depth = 0
+      setDragActive(false)
+      const file = event.dataTransfer?.files?.[0]
+      if (file) importDroppedFileRef.current(file)
+    }
+
+    window.addEventListener('dragenter', handleDragEnter)
+    window.addEventListener('dragover', handleDragOver)
+    window.addEventListener('dragleave', handleDragLeave)
+    window.addEventListener('drop', handleDrop)
+    return () => {
+      window.removeEventListener('dragenter', handleDragEnter)
+      window.removeEventListener('dragover', handleDragOver)
+      window.removeEventListener('dragleave', handleDragLeave)
+      window.removeEventListener('drop', handleDrop)
+    }
+  }, [shareMode])
+
+  // В Tauri файлы приходят событием webview, а не DOM drag events.
+  useEffect(() => {
+    if (!isTauri || shareMode) return
+    let disposed = false
+    let unlisten: (() => void) | null = null
+    void import('@tauri-apps/api/webview')
+      .then(async ({ getCurrentWebview }) => {
+        const stop = await getCurrentWebview().onDragDropEvent((event) => {
+          if (disposed) return
+          if (event.payload.type === 'enter' || event.payload.type === 'over') {
+            setDragActive(true)
+            return
+          }
+          if (event.payload.type === 'leave') {
+            setDragActive(false)
+            return
+          }
+          if (event.payload.type === 'drop') {
+            setDragActive(false)
+            const path = event.payload.paths[0]
+            if (path) openDroppedPathRef.current(path)
+          }
+        })
+        if (disposed) stop()
+        else unlisten = stop
+      })
+      .catch(() => {
+        // Browser или сборка без webview API: остаются DOM-обработчики.
+      })
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+  }, [isTauri, shareMode])
 
   const liveActive =
     liveStatus === 'connecting' || liveStatus === 'live' || liveStatus === 'idle'
@@ -927,6 +1065,14 @@ function App({ shareId = null }: { shareId?: string | null }) {
 
   return (
     <div className="app">
+      {!shareMode && dragActive ? (
+        <div className="drop-overlay" data-testid="session-drop-zone" aria-hidden="true">
+          <div className="drop-overlay-card">
+            <strong>Отпустите файл</strong>
+            <span>Codex rollout, Claude Code или JSON session.v1</span>
+          </div>
+        </div>
+      ) : null}
       <header className="app-header">
         <div className="brand">
           Rewind
@@ -1089,7 +1235,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
         onClose={() => setSearchOpen(false)}
       />
 
-      {error ? <div className="error-banner">{error}</div> : null}
+      {error ? (
+        <div className="error-banner" data-testid="load-error">
+          {error}
+        </div>
+      ) : null}
       {liveStatus === 'error' && liveStopped && liveMessage ? (
         <div className="live-error-banner" data-testid="live-error">
           живое слежение остановлено: {liveMessage}
@@ -1173,7 +1323,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
               <h2>Воспроизведите сессию агента</h2>
               <p>
                 Загрузите лог opencode, Codex, Claude Code или универсальный JSON и посмотрите, как
-                код писался шаг за шагом.
+                код писался шаг за шагом. Файл можно перетащить прямо в окно.
               </p>
               <div className="onboarding-actions">
                 <button
