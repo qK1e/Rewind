@@ -133,6 +133,13 @@ export function updateChangelogLinks(changelog, version) {
   return updated
 }
 
+export function formatDate(date) {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export function prepareChangelog(changelog, version, date) {
   if (!parseSections(changelog).some((section) => section.version === 'Unreleased')) {
     fail('В CHANGELOG.md нет секции [Unreleased].')
@@ -145,7 +152,10 @@ export function prepareChangelog(changelog, version, date) {
     if (!sectionHasNotes(unreleased)) {
       fail(`Секция [Unreleased] пустая: нечего выпускать как ${version}.`)
     }
-    updated = updated.replace(/^##\s+\[Unreleased\]\s*$/m, `## [Unreleased]\n\n## [${version}] - ${date}`)
+    updated = updated.replace(
+      /^##\s+\[Unreleased\][ \t]*\r?\n+/m,
+      `## [Unreleased]\n\n## [${version}] - ${date}\n\n`,
+    )
   } else if (!sectionHasNotes(existing)) {
     fail(`Секция [${version}] в CHANGELOG.md пустая.`)
   }
@@ -213,7 +223,7 @@ function notes() {
 function prepare(requested) {
   if (!requested) fail('Укажите версию: npm run release:prepare -- 1.0.0')
   const version = validateVersion(requested)
-  const date = new Date().toISOString().slice(0, 10)
+  const date = formatDate(new Date())
   const nextChangelog = prepareChangelog(read(CHANGELOG_PATH), version, date)
 
   const npmArgs = ['version', version, '--no-git-tag-version', '--allow-same-version']

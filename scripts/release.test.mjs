@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   compareVersion,
   extractSection,
+  formatDate,
   parseSections,
   prepareChangelog,
   readCargoLockVersion,
@@ -136,10 +137,16 @@ describe('replaceTauriVersion', () => {
   })
 })
 
+describe('formatDate', () => {
+  it('uses the local calendar date', () => {
+    expect(formatDate(new Date(2026, 11, 8, 3, 30))).toBe('2026-12-08')
+  })
+})
+
 describe('prepareChangelog', () => {
   it('renames Unreleased and inserts a fresh empty section', () => {
     const updated = prepareChangelog(CHANGELOG, '1.1.0', '2026-12-10')
-    expect(updated).toContain('## [Unreleased]\n\n## [1.1.0] - 2026-12-10')
+    expect(updated).toContain('## [Unreleased]\n\n## [1.1.0] - 2026-12-10\n\n### Added')
     expect(updated).toContain('- Новая функция')
     expect(updated).toContain('## [1.0.0] - 2026-12-02')
     expect(updated.indexOf('## [Unreleased]')).toBeLessThan(updated.indexOf('## [1.1.0]'))
