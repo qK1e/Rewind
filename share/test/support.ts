@@ -17,6 +17,9 @@ export function testConfig(dataDir: string, staticDir: string, overrides: Partia
     defaultTtlDays: 7,
     rateLimit: 100,
     rateWindowMs: 600_000,
+    commentRateLimit: 100,
+    maxCommentLength: 2000,
+    maxCommentsPerShare: 500,
     trustProxy: false,
     ...overrides,
   }

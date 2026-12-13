@@ -1,10 +1,18 @@
-import type { Session } from '../model'
+import type { Comment, NoteTarget, Session } from '../model'
+import {
+  coerceComment,
+  coerceComments,
+  normalizeCommentText,
+  sanitizeCommentTarget,
+  sanitizeCommentText,
+} from '../comments/comments'
 
 export type ShareErrorCode =
   | 'invalid_payload'
   | 'unsupported_version'
   | 'invalid_ttl'
   | 'payload_too_large'
+  | 'comment_limit'
   | 'rate_limited'
   | 'unauthorized'
   | 'origin_not_allowed'
@@ -20,6 +28,7 @@ const DEFAULT_MESSAGES: Record<ShareErrorCode, string> = {
   unsupported_version: 'Сервер не поддерживает эту версию сессии',
   invalid_ttl: 'Сервер не принял выбранный срок жизни',
   payload_too_large: 'Сессия превышает допустимый размер',
+  comment_limit: 'Достигнут лимит комментариев для этой ссылки',
   rate_limited: 'Слишком много публикаций, попробуйте позже',
   unauthorized: 'Сервер отклонил токен доступа',
   origin_not_allowed: 'Сервер не разрешает публикацию с этого клиента',
@@ -275,4 +284,64 @@ export async function readSharedSession(
     session,
     expiresAt: response.headers.get('x-share-expires-at'),
   }
+}
+
+export interface ListCommentsInput {
+  baseUrl: string
+  id: string
+  signal?: AbortSignal
+  timeoutMs?: number
+  fetchImpl?: typeof fetch
+}
+
+/** Читает комментарии действующей публикации. Ответ — массив, а не ошибка. */
+export async function listComments(input: ListCommentsInput): Promise<Comment[]> {
+  const response = await request({
+    baseUrl: input.baseUrl,
+    path: `/api/shares/${encodeURIComponent(input.id)}/comments`,
+    signal: input.signal,
+    timeoutMs: input.timeoutMs,
+    fetchImpl: input.fetchImpl,
+  })
+  const body = response.body as { comments?: unknown } | undefined
+  return coerceComments(body?.comments)
+}
+
+export interface AddCommentInput {
+  baseUrl: string
+  id: string
+  text: string
+  target: NoteTarget
+  author?: string
+  signal?: AbortSignal
+  timeoutMs?: number
+  fetchImpl?: typeof fetch
+}
+
+/**
+ * Отправляет комментарий к публикации. Текст санитизируется теми же правилами,
+ * что и остальной payload, и не может быть пустым.
+ */
+export async function addComment(input: AddCommentInput): Promise<Comment> {
+  const text = sanitizeCommentText(normalizeCommentText(input.text))
+  if (!text) throw new ShareError('invalid_payload', undefined, 'Введите текст комментария')
+  const target = sanitizeCommentTarget(input.target)
+  const author = input.author?.trim()
+
+  const response = await request({
+    baseUrl: input.baseUrl,
+    path: `/api/shares/${encodeURIComponent(input.id)}/comments`,
+    method: 'POST',
+    body: { text, target, ...(author ? { author } : {}) },
+    signal: input.signal,
+    timeoutMs: input.timeoutMs,
+    fetchImpl: input.fetchImpl,
+  })
+
+  const body = response.body as { comment?: unknown } | undefined
+  const comment = coerceComment(body?.comment)
+  if (!comment) {
+    throw new ShareError('server', response.status, 'Сервер вернул некорректный комментарий')
+  }
+  return comment
 }

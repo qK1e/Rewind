@@ -300,3 +300,103 @@ describe('FileChange content', () => {
     }
   })
 })
+
+describe('session model', () => {
+  it('reads the model from the last turn_context and the provider from session_meta', () => {
+    const session = buildCodexSession([
+      {
+        timestamp: '2026-07-08T09:16:25.944Z',
+        type: 'session_meta',
+        payload: {
+          id: 'codex-model',
+          cwd: 'C:\\work\\demo',
+          model_provider: 'openai',
+        },
+      },
+      {
+        timestamp: '2026-07-08T09:16:30.000Z',
+        type: 'turn_context',
+        payload: { turn_id: 't1', model: 'gpt-6.2-sol' },
+      },
+      {
+        timestamp: '2026-07-08T09:16:40.000Z',
+        type: 'turn_context',
+        payload: { turn_id: 't2', model: 'gpt-6.2-luna' },
+      },
+    ])
+
+    expect(session.model).toEqual({ id: 'gpt-6.2-luna', provider: 'openai' })
+  })
+
+  it('leaves the model undefined when turn_context is absent', () => {
+    const session = buildCodexSession([
+      {
+        timestamp: '2026-07-08T09:16:25.944Z',
+        type: 'session_meta',
+        payload: { id: 'codex-no-model', cwd: 'C:\\work\\demo' },
+      },
+    ])
+
+    expect(session.model).toBeUndefined()
+  })
+})
+
+describe('session usage', () => {
+  it('reads the total from token_count and sums task durations', () => {
+    const session = buildCodexSession([
+      {
+        timestamp: '2026-07-08T09:16:25.944Z',
+        type: 'session_meta',
+        payload: { id: 'codex-usage', cwd: 'C:\\work\\demo' },
+      },
+      {
+        timestamp: '2026-07-08T09:16:30.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          info: {
+            total_token_usage: {
+              input_tokens: 100,
+              cached_input_tokens: 40,
+              output_tokens: 20,
+              reasoning_output_tokens: 5,
+              total_tokens: 125,
+            },
+            model_context_window: 200000,
+          },
+        },
+      },
+      {
+        timestamp: '2026-07-08T09:16:40.000Z',
+        type: 'event_msg',
+        payload: { type: 'task_complete', duration_ms: 1200 },
+      },
+      {
+        timestamp: '2026-07-08T09:16:50.000Z',
+        type: 'event_msg',
+        payload: { type: 'task_complete', duration_ms: 800 },
+      },
+    ])
+
+    expect(session.usage).toEqual({
+      inputTokens: 100,
+      cacheReadTokens: 40,
+      outputTokens: 20,
+      reasoningTokens: 5,
+    })
+    expect(session.durationMs).toBe(2000)
+  })
+
+  it('leaves usage and duration undefined without token_count and task_complete', () => {
+    const session = buildCodexSession([
+      {
+        timestamp: '2026-07-08T09:16:25.944Z',
+        type: 'session_meta',
+        payload: { id: 'codex-no-usage', cwd: 'C:\\work\\demo' },
+      },
+    ])
+
+    expect(session.usage).toBeUndefined()
+    expect(session.durationMs).toBeUndefined()
+  })
+})

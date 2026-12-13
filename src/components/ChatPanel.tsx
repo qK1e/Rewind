@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReplayStep } from '../core/engine/replay'
 import { isConsoleStep, revealFraction } from '../core/engine/replay'
-import type { Note, SessionEvent } from '../core/model'
+import type { Comment, Note, NoteTarget, SessionEvent } from '../core/model'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { windowRange } from '../lib/windowRange'
 import { BlockFocusModal } from './BlockFocusModal'
@@ -39,7 +39,15 @@ interface ChatPanelProps {
   noteLimitReached?: boolean
   onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
   onDeleteNote?: (noteId: string) => void
+  comments?: readonly Comment[]
+  canComment?: boolean
+  commentLimitReached?: boolean
+  commentAuthor?: string
+  onCommentAuthorChange?: (value: string) => void
+  onAddComment?: (target: NoteTarget, text: string) => Promise<unknown>
   onStepSelect: (index: number) => void
+  onNavigateStep?: (index: number) => boolean
+  onTogglePlay?: () => void
   onPause: () => void
   onPlay: () => void
   stepJumpToken: number
@@ -69,7 +77,15 @@ export function ChatPanel({
   noteLimitReached = false,
   onSaveNote,
   onDeleteNote,
+  comments,
+  canComment = false,
+  commentLimitReached = false,
+  commentAuthor,
+  onCommentAuthorChange,
+  onAddComment,
   onStepSelect,
+  onNavigateStep,
+  onTogglePlay,
   onPause,
   onPlay,
   stepJumpToken,
@@ -91,6 +107,7 @@ export function ChatPanel({
   const [viewportHeight, setViewportHeight] = useState(0)
   const [scrollTop, setScrollTop] = useState(0)
   const [focusedBlock, setFocusedBlock] = useState<{
+    index: number
     event: SessionEvent
     conflict: boolean
   } | null>(null)
@@ -99,6 +116,10 @@ export function ChatPanel({
   const rowsRef = useRef(rows)
   const activeIndexRef = useRef(activeIndex)
   const onStepSelectRef = useRef(onStepSelect)
+  const onNavigateStepRef = useRef(onNavigateStep)
+  const focusedBlockRef = useRef(focusedBlock)
+  // После первого перехода из окна окно следует за активным шагом.
+  const syncFocusRef = useRef(false)
 
   const count = Math.max(0, Math.min(visibleCount, rows.length))
   const hasVisibleRows = count > 0
@@ -107,7 +128,12 @@ export function ChatPanel({
     rowsRef.current = rows
     activeIndexRef.current = activeIndex
     onStepSelectRef.current = onStepSelect
-  }, [rows, activeIndex, onStepSelect])
+    onNavigateStepRef.current = onNavigateStep
+  }, [rows, activeIndex, onStepSelect, onNavigateStep])
+
+  useLayoutEffect(() => {
+    focusedBlockRef.current = focusedBlock
+  }, [focusedBlock])
 
   // Новая сессия или другой набор блоков начинает следование от нижней границы.
   // Смена активного шага не должна включать автоследование: иначе клик по
@@ -140,20 +166,53 @@ export function ChatPanel({
   const handleExpand = useCallback(
     (event: SessionEvent, conflict: boolean) => {
       if (focusedBlock) return
+      const row = rowsRef.current.find((candidate) => candidate.step.event.id === event.id)
       wasPlayingRef.current = playing
       if (playing) onPause()
-      setFocusedBlock({ event, conflict })
+      syncFocusRef.current = false
+      setFocusedBlock({ index: row ? row.index : -1, event, conflict })
     },
     [focusedBlock, playing, onPause],
   )
 
   const closeFocus = useCallback(() => {
+    syncFocusRef.current = false
     setFocusedBlock(null)
     if (wasPlayingRef.current) {
       wasPlayingRef.current = false
       onPlay()
     }
   }, [onPlay])
+
+  const navigateFocus = useCallback((direction: -1 | 1) => {
+    const current = focusedBlockRef.current
+    if (!current) return
+    const position = rowsRef.current.findIndex((row) => row.index === current.index)
+    if (position < 0) return
+    const target = rowsRef.current[position + direction]
+    if (!target) return
+    const move = onNavigateStepRef.current
+    if (move) {
+      if (!move(target.index)) return
+    } else {
+      onStepSelectRef.current(target.index)
+    }
+    syncFocusRef.current = true
+    setFocusedBlock({
+      index: target.index,
+      event: target.step.event,
+      conflict: target.step.conflict,
+    })
+  }, [])
+
+  // Воспроизведение из окна может сменить активный шаг (следующий блок по
+  // пробелу): тогда окно показывает новый активный блок.
+  useLayoutEffect(() => {
+    if (!focusedBlock || !syncFocusRef.current) return
+    const row = rows.find((candidate) => candidate.index === activeIndex)
+    if (!row || row.index === focusedBlock.index) return
+    setFocusedBlock({ index: row.index, event: row.step.event, conflict: row.step.conflict })
+  }, [activeIndex, rows, focusedBlock])
 
   const handleMeasure = useCallback(
     (id: string, index: number, height: number, element: HTMLElement) => {
@@ -308,6 +367,14 @@ export function ChatPanel({
     syncStick()
   }, [stepJumpToken, rowOffset])
 
+  const focusRowPosition = focusedBlock
+    ? rows.findIndex((candidate) => candidate.index === focusedBlock.index)
+    : -1
+  const focusPosition =
+    focusRowPosition >= 0
+      ? { current: focusRowPosition + 1, total: rows.length }
+      : null
+
   const focusModal = focusedBlock ? (
     <BlockFocusModal
       event={focusedBlock.event}
@@ -317,7 +384,19 @@ export function ChatPanel({
       noteLimitReached={noteLimitReached}
       onSaveNote={onSaveNote}
       onDeleteNote={onDeleteNote}
+      comments={comments}
+      canComment={canComment}
+      commentLimitReached={commentLimitReached}
+      commentAuthor={commentAuthor}
+      onCommentAuthorChange={onCommentAuthorChange}
+      onAddComment={onAddComment}
       onClose={closeFocus}
+      position={focusPosition}
+      canPrev={focusRowPosition > 0}
+      canNext={focusRowPosition >= 0 && focusRowPosition < rows.length - 1}
+      onPrev={() => navigateFocus(-1)}
+      onNext={() => navigateFocus(1)}
+      onTogglePlay={onTogglePlay}
     />
   ) : null
 
@@ -369,6 +448,12 @@ export function ChatPanel({
         noteLimitReached={noteLimitReached}
         onSaveNote={onSaveNote}
         onDeleteNote={onDeleteNote}
+        comments={comments}
+        canComment={canComment}
+        commentLimitReached={commentLimitReached}
+        commentAuthor={commentAuthor}
+        onCommentAuthorChange={onCommentAuthorChange}
+        onAddComment={onAddComment}
         onSelect={handleStepSelect}
         onExpand={handleExpand}
         onMeasure={range ? handleMeasure : undefined}

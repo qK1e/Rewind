@@ -64,6 +64,13 @@ export function sessionSourceLabel(session: SessionMeta): string {
   return 'codex'
 }
 
+/** Подпись модели сессии для шапки; пустая строка, если модель неизвестна. */
+export function sessionModelLabel(session: SessionMeta): string {
+  const model = session.model
+  if (!model) return ''
+  return model.provider ? `${model.id} (${model.provider})` : model.id
+}
+
 export function groupLabel(session: SessionMeta): string {
   if (session.source !== 'codex') return SOURCE_LABELS[session.source]
   const environment = environmentKey(session)
