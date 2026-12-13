@@ -49,10 +49,12 @@ const SESSION: Session = {
   ],
 }
 
+const DAY_MS = 24 * 60 * 60 * 1_000
+
 const RESULT = {
   id: 'a'.repeat(22),
   url: `https://share.example/s/${'a'.repeat(22)}`,
-  expiresAt: '2026-12-09T00:00:00.000Z',
+  expiresAt: new Date(Date.now() + 7 * DAY_MS).toISOString(),
   deleteToken: 'b'.repeat(43),
 }
 
@@ -181,7 +183,9 @@ describe('ShareDialog', () => {
       }),
     )
     expect(element<HTMLInputElement>('share-link').value).toBe(RESULT.url)
-    expect(element('share-expiry').textContent).toContain('2026')
+    expect(element('share-expiry').textContent).toContain(
+      String(new Date(RESULT.expiresAt).getFullYear()),
+    )
     expect(loadShareLinks(local, Date.now())).toHaveLength(1)
 
     act(() => element<HTMLButtonElement>('share-copy').click())
