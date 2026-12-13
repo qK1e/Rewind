@@ -11,7 +11,7 @@
 - [x] Расширить `ToolInfo` в `src/lib/toolInfo.ts` флагами `targetPath`/`detailPath` для путевых целей.
 - [x] Применять сокращение в `BlockContent` к цели и detail, оставляя полный путь в `title`.
 - [x] Передавать рабочее пространство и флаг сокращения через `App` → `ChatPanel` → `ChatRow`/`BlockFocusModal` → `BlockContent`.
-- [x] Добавить переключатель «Короткие пути» в `TransportBar` с `aria-pressed` и `data-testid`.
+- [x] Добавить переключатель «Пути» в шапку приложения (`App`) с `aria-pressed` и `data-testid`.
 
 ## Тесты
 

@@ -31,6 +31,6 @@
 
 - Новый помощник отображения путей в `src/lib/` (детект рабочего пространства и сокращение) с unit-тестами.
 - `src/components/BlockContent.tsx`, `src/lib/toolInfo.ts` — применение сокращения к цели вызова.
-- `src/components/ChatRow.tsx`, `src/components/ChatPanel.tsx`, `src/components/BlockFocusModal.tsx`, `src/components/TransportBar.tsx`, `src/App.tsx` — передача рабочего пространства и переключателя.
+- `src/components/ChatRow.tsx`, `src/components/ChatPanel.tsx`, `src/components/BlockFocusModal.tsx`, `src/App.tsx` — передача рабочего пространства и переключателя; переключатель «Пути» в шапке приложения.
 - `src/hooks/` — хранение выбора переключателя в локальном хранилище.
 - Не меняется: формат `session.v1`, санитизация путей при публикации и экспорте, содержимое сессии.

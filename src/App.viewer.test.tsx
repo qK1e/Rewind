@@ -139,6 +139,25 @@ describe('App в режиме просмотра ссылки', () => {
     expectNoPublishEntryPoints()
   })
 
+  it('группирует действия шапки и оставляет в просмотре только допустимые', async () => {
+    render()
+    await flush()
+
+    const actions = container.querySelector<HTMLElement>(
+      '.app-header [role="group"][aria-label="Действия с сессией"]',
+    )
+    expect(actions).not.toBeNull()
+    expect(
+      container.querySelector('.app-header [role="group"][aria-label="Состояние сессии"]'),
+    ).not.toBeNull()
+    expect(container.querySelector('.app-header .header-main')).not.toBeNull()
+
+    // В просмотре из действий с сессией доступны только заметки (только чтение).
+    expect(actions?.querySelector('[data-testid="notes-toggle"]')).not.toBeNull()
+    expect(actions?.querySelector('[data-testid="share-session"]')).toBeNull()
+    expect(actions?.querySelector('[data-testid="export-session"]')).toBeNull()
+  })
+
   it('не пишет в localStorage получателя', async () => {
     render()
     await flush()

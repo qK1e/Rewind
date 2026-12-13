@@ -30,9 +30,6 @@ interface TransportBarProps {
   focusAvailable: boolean
   focusActive: boolean
   onToggleFocus: () => void
-  shortenPaths: boolean
-  shortenPathsAvailable: boolean
-  onToggleShortenPaths: () => void
   searchAvailable: boolean
   onOpenSearch: () => void
   stepMode: boolean
@@ -88,9 +85,6 @@ export function TransportBar({
   focusAvailable,
   focusActive,
   onToggleFocus,
-  shortenPaths,
-  shortenPathsAvailable,
-  onToggleShortenPaths,
   searchAvailable,
   onOpenSearch,
   stepMode,
@@ -144,101 +138,116 @@ export function TransportBar({
 
   return (
     <div className={`transport${disabled ? ' is-disabled' : ''}`}>
-      <button type="button" className="icon-button" onClick={onRestart} disabled={disabled} title="Начать заново">
-        ↺
-      </button>
-      <button
-        type="button"
-        className="play-button"
-        onClick={onToggle}
-        disabled={disabled}
-        title={
-          playing
-            ? 'Пауза'
-            : ended
-              ? 'Воспроизведение завершено. Начать заново — кнопка ↺'
-              : 'Воспроизвести'
-        }
-        data-testid="play-toggle"
+      <div
+        className="transport-group transport-playback"
+        role="group"
+        aria-label="Воспроизведение"
       >
-        {playing ? '❚❚' : '▶'}
-      </button>
-
-      <span className="timecode retro-time" data-testid="time-current">
-        {formatTime(time)}
-      </span>
-      <div className="timeline">
-        <div
-          className="timeline-rail"
-          onPointerDown={handleRailPointerDown}
-          title="Жёлтый — ретроспективный ползунок, синий — текущий"
+        <button
+          type="button"
+          className="icon-button"
+          onClick={onRestart}
+          disabled={disabled}
+          title="Начать заново"
+          aria-label="Начать заново"
+          data-testid="restart"
         >
-          <div className="timeline-track" />
-          <div className="timeline-fill" style={{ width: currentPercent }} />
-          <div
-            className="timeline-retro-span"
-            style={{ left: retroPercent, width: retroSpan }}
-          />
-          {noteMarkers.map((marker) => {
-            const label = `Шаг ${marker.stepIndex + 1}: ${marker.count} заметок`
-            return (
-              <button
-                key={`${marker.stepIndex}:${marker.time}`}
-                type="button"
-                className="timeline-note-marker"
-                style={{ left: percent(marker.time) }}
-                title={label}
-                aria-label={label}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onNoteMarker?.(marker.stepIndex)
-                }}
-                data-testid="timeline-note-marker"
-              >
-                <span aria-hidden="true">✦{marker.count}</span>
-              </button>
-            )
-          })}
-          <input
-            className="timeline-range retro-range"
-            type="range"
-            data-testid="retro-scrubber"
-            min={0}
-            max={total}
-            step={1}
-            value={retro}
-            onChange={(event) => onRetroSeek(Number(event.target.value))}
-            disabled={disabled}
-            aria-label="Ретроспективный таймлайн"
-          />
-          <input
-            className="timeline-range current-range"
-            type="range"
-            data-testid="scrubber"
-            min={0}
-            max={total}
-            step={1}
-            value={current}
-            onChange={(event) => onSeek(Number(event.target.value))}
-            disabled={disabled}
-            aria-label="Текущий таймлайн"
-          />
-        </div>
-        <div className="timeline-legend" aria-hidden="true">
-          <span className="legend retro">
-            <i />
-            ретро {formatTime(retro)}
-          </span>
-          <span className="legend current">
-            <i />
-            текущий {formatTime(current)}
-          </span>
-        </div>
-      </div>
-      <span className="timecode dim">{formatTime(totalMs)}</span>
+          <span aria-hidden="true">↺</span>
+        </button>
+        <button
+          type="button"
+          className="play-button"
+          onClick={onToggle}
+          disabled={disabled}
+          title={
+            playing
+              ? 'Пауза'
+              : ended
+                ? 'Воспроизведение завершено. Начать заново — кнопка ↺'
+                : 'Воспроизвести'
+          }
+          aria-label={playing ? 'Пауза' : 'Воспроизвести'}
+          data-testid="play-toggle"
+        >
+          <span aria-hidden="true">{playing ? '❚❚' : '▶'}</span>
+        </button>
 
-      <div className="change-nav" role="group" aria-label="Навигация по шагам">
+        <span className="timecode retro-time" data-testid="time-current">
+          {formatTime(time)}
+        </span>
+        <div className="timeline">
+          <div
+            className="timeline-rail"
+            onPointerDown={handleRailPointerDown}
+            title="Жёлтый — ретроспективный ползунок, синий — текущий"
+          >
+            <div className="timeline-track" />
+            <div className="timeline-fill" style={{ width: currentPercent }} />
+            <div
+              className="timeline-retro-span"
+              style={{ left: retroPercent, width: retroSpan }}
+            />
+            {noteMarkers.map((marker) => {
+              const label = `Шаг ${marker.stepIndex + 1}: ${marker.count} заметок`
+              return (
+                <button
+                  key={`${marker.stepIndex}:${marker.time}`}
+                  type="button"
+                  className="timeline-note-marker"
+                  style={{ left: percent(marker.time) }}
+                  title={label}
+                  aria-label={label}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onNoteMarker?.(marker.stepIndex)
+                  }}
+                  data-testid="timeline-note-marker"
+                >
+                  <span aria-hidden="true">✦{marker.count}</span>
+                </button>
+              )
+            })}
+            <input
+              className="timeline-range retro-range"
+              type="range"
+              data-testid="retro-scrubber"
+              min={0}
+              max={total}
+              step={1}
+              value={retro}
+              onChange={(event) => onRetroSeek(Number(event.target.value))}
+              disabled={disabled}
+              aria-label="Ретроспективный таймлайн"
+            />
+            <input
+              className="timeline-range current-range"
+              type="range"
+              data-testid="scrubber"
+              min={0}
+              max={total}
+              step={1}
+              value={current}
+              onChange={(event) => onSeek(Number(event.target.value))}
+              disabled={disabled}
+              aria-label="Текущий таймлайн"
+            />
+          </div>
+          <div className="timeline-legend" aria-hidden="true">
+            <span className="legend retro">
+              <i />
+              ретро {formatTime(retro)}
+            </span>
+            <span className="legend current">
+              <i />
+              текущий {formatTime(current)}
+            </span>
+          </div>
+        </div>
+        <span className="timecode dim">{formatTime(totalMs)}</span>
+      </div>
+
+      <div className="change-nav transport-group" role="group" aria-label="Навигация по шагам">
         <span className="change-nav-label">шаг</span>
         <button
           type="button"
@@ -246,10 +255,11 @@ export function TransportBar({
           onClick={onPrevStep}
           disabled={disabled || !canPrevStep}
           title="Предыдущий шаг (←)"
+          aria-label="Предыдущий шаг"
           aria-keyshortcuts="ArrowLeft"
           data-testid="step-prev"
         >
-          ‹
+          <span aria-hidden="true">‹</span>
         </button>
         <span className="change-counter" data-testid="step-position">
           {stepLabel(stepPosition)}
@@ -260,71 +270,68 @@ export function TransportBar({
           onClick={onNextStep}
           disabled={disabled || !canNextStep}
           title="Следующий шаг (→)"
+          aria-label="Следующий шаг"
           aria-keyshortcuts="ArrowRight"
           data-testid="step-next"
         >
-          ›
+          <span aria-hidden="true">›</span>
         </button>
       </div>
 
-      <button
-        type="button"
-        className={`focus-toggle${focusActive ? ' is-active' : ''}`}
-        onClick={onToggleFocus}
-        aria-pressed={focusActive}
-        disabled={disabled || !focusAvailable}
-        title={focusAvailable ? 'Показывать только правки (F)' : 'В сессии нет правок'}
-        data-testid="focus-edits"
+      <div
+        className="transport-group transport-modes"
+        role="group"
+        aria-label="Режимы просмотра"
       >
-        Только правки
-      </button>
+        <button
+          type="button"
+          className={`focus-toggle${focusActive ? ' is-active' : ''}`}
+          onClick={onToggleFocus}
+          aria-pressed={focusActive}
+          disabled={disabled || !focusAvailable}
+          title={focusAvailable ? 'Показывать только правки (F)' : 'В сессии нет правок'}
+          data-testid="focus-edits"
+        >
+          Только правки
+        </button>
 
-      <button
-        type="button"
-        className="focus-toggle shorten-paths-toggle"
-        onClick={onToggleShortenPaths}
-        aria-pressed={shortenPaths}
-        disabled={disabled || !shortenPathsAvailable}
-        title={
-          shortenPaths
-            ? 'Показывать полные пути в карточках инструментов'
-            : 'Сокращать пути в карточках инструментов относительно рабочего пространства'
-        }
-        data-testid="shorten-paths-toggle"
-      >
-        Короткие пути
-      </button>
+        <button
+          type="button"
+          className={`focus-toggle step-toggle${stepMode ? ' is-active' : ''}`}
+          onClick={onToggleStep}
+          aria-pressed={stepMode}
+          disabled={disabled || !stepAvailable}
+          title={
+            stepAvailable
+              ? 'Останавливаться в конце каждого шага'
+              : 'В сессии нет шагов'
+          }
+          data-testid="step-mode"
+        >
+          Пошагово
+        </button>
+      </div>
 
-      <button
-        type="button"
-        className="focus-toggle search-toggle"
-        onClick={onOpenSearch}
-        disabled={disabled || !searchAvailable}
-        title="Поиск по диалогу и файлам (Ctrl+F)"
-        aria-keyshortcuts="Control+F"
-        data-testid="search-toggle"
+      <div
+        className="transport-group transport-search"
+        role="group"
+        aria-label="Поиск по сессии"
       >
-        Поиск
-      </button>
-
-      <button
-        type="button"
-        className={`focus-toggle step-toggle${stepMode ? ' is-active' : ''}`}
-        onClick={onToggleStep}
-        aria-pressed={stepMode}
-        disabled={disabled || !stepAvailable}
-        title={
-          stepAvailable
-            ? 'Останавливаться в конце каждого шага'
-            : 'В сессии нет шагов'
-        }
-        data-testid="step-mode"
-      >
-        Пошагово
-      </button>
+        <button
+          type="button"
+          className="focus-toggle search-toggle"
+          onClick={onOpenSearch}
+          disabled={disabled || !searchAvailable}
+          title="Поиск по диалогу и файлам (Ctrl+F)"
+          aria-keyshortcuts="Control+F"
+          data-testid="search-toggle"
+        >
+          Поиск
+        </button>
+      </div>
 
       {liveVisible ? (
-        <div className="live-controls" role="group" aria-label="Живое слежение">
+        <div className="live-controls transport-group" role="group" aria-label="Живое слежение">
           <button
             type="button"
             className={`live-toggle${liveActive ? ' is-active' : ''}`}
@@ -366,49 +373,53 @@ export function TransportBar({
         </div>
       ) : null}
 
-      <div className="tempo" role="group" aria-label="Темп воспроизведения">
-        <span className="tempo-label">темп</span>
-        <button
-          type="button"
-          className={`tempo-toggle${timingMode === 'cinematic' ? ' is-active' : ''}`}
-          onClick={() => onTimingMode('cinematic')}
-          aria-pressed={timingMode === 'cinematic'}
-          disabled={disabled}
-          title="Постепенная кинематографичная печать"
-          data-testid="tempo-cinematic"
-        >
-          кино
-        </button>
-        <button
-          type="button"
-          className={`tempo-toggle${timingMode === 'real' ? ' is-active' : ''}`}
-          onClick={() => onTimingMode('real')}
-          aria-pressed={timingMode === 'real'}
-          disabled={disabled || !timingAvailable}
-          title={
-            timingAvailable
-              ? 'Темп по реальным timestamp’ам источника'
-              : 'В источнике нет пригодных timestamp’ов'
-          }
-          data-testid="tempo-real"
-        >
-          реал
-        </button>
-      </div>
-
-      <div className="speeds">
-        {SPEEDS.map((value) => (
+      <div className="transport-group transport-speed" role="group" aria-label="Темп и скорость">
+        <div className="tempo" role="group" aria-label="Темп воспроизведения">
+          <span className="tempo-label">темп</span>
           <button
-            key={value}
             type="button"
-            className={value === speed ? 'speed is-active' : 'speed'}
-            onClick={() => onSpeed(value)}
+            className={`tempo-toggle${timingMode === 'cinematic' ? ' is-active' : ''}`}
+            onClick={() => onTimingMode('cinematic')}
+            aria-pressed={timingMode === 'cinematic'}
             disabled={disabled}
-            data-testid={`speed-${value}`}
+            title="Постепенная кинематографичная печать"
+            data-testid="tempo-cinematic"
           >
-            {value}×
+            кино
           </button>
-        ))}
+          <button
+            type="button"
+            className={`tempo-toggle${timingMode === 'real' ? ' is-active' : ''}`}
+            onClick={() => onTimingMode('real')}
+            aria-pressed={timingMode === 'real'}
+            disabled={disabled || !timingAvailable}
+            title={
+              timingAvailable
+                ? 'Темп по реальным timestamp’ам источника'
+                : 'В источнике нет пригодных timestamp’ов'
+            }
+            data-testid="tempo-real"
+          >
+            реал
+          </button>
+        </div>
+
+        <div className="speeds" role="group" aria-label="Скорость воспроизведения">
+          {SPEEDS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={value === speed ? 'speed is-active' : 'speed'}
+              onClick={() => onSpeed(value)}
+              disabled={disabled}
+              aria-pressed={value === speed}
+              aria-label={`Скорость ${value}×`}
+              data-testid={`speed-${value}`}
+            >
+              {value}×
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   )

@@ -571,7 +571,7 @@ export function SessionPicker({
   }
 
   return (
-    <div className="session-picker">
+    <div className="session-picker" role="group" aria-label="Выбор сессии">
       <button
         type="button"
         className="ghost-button"
