@@ -3221,6 +3221,10 @@
   margin-top: 10px;
 }
 
+.block-focus-comments {
+  margin-top: 10px;
+}
+
 /* Комментарии получателей к опубликованной сессии */
 
 .comment-badge,

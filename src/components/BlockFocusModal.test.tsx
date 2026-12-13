@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Note, SessionEvent } from '../core/model'
+import type { Comment, Note, SessionEvent } from '../core/model'
 import { BlockFocusModal } from './BlockFocusModal'
 
 const actEnvironment = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -242,6 +242,61 @@ describe('BlockFocusModal', () => {
     })
 
     expect(onSaveNote).toHaveBeenCalledWith('tool-1', null, 'новая заметка')
+  })
+
+  it('shows comments and adds a new one from the expanded block', async () => {
+    const onAddComment = vi.fn(async () => undefined)
+    const comment: Comment = {
+      id: 'c1',
+      target: { kind: 'step', eventId: 'tool-1' },
+      text: 'комментарий из фокуса',
+      createdAt: 1,
+    }
+    act(() => {
+      root.render(
+        <BlockFocusModal
+          event={toolEvent}
+          conflict={false}
+          comments={[comment]}
+          canComment
+          commentAuthor="Анна"
+          onCommentAuthorChange={vi.fn()}
+          onAddComment={onAddComment}
+          onClose={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('комментарий из фокуса')
+    expect(container.querySelector('[data-testid="step-comment-badge"]')?.textContent).toContain('1')
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="focus-comment-thread"] [data-testid="comment-add"]',
+        )!
+        .click()
+    })
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="focus-comment-thread"] [data-testid="comment-input"]',
+    )!
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+    act(() => {
+      setter?.call(textarea, 'новый комментарий')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="focus-comment-thread"] [data-testid="comment-save"]',
+        )!
+        .click()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(onAddComment).toHaveBeenCalledWith({ kind: 'step', eventId: 'tool-1' }, 'новый комментарий')
   })
 
   it('closes from the close button, Escape and the backdrop', () => {

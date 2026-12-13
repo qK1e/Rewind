@@ -384,6 +384,12 @@ export function ChatPanel({
       noteLimitReached={noteLimitReached}
       onSaveNote={onSaveNote}
       onDeleteNote={onDeleteNote}
+      comments={comments}
+      canComment={canComment}
+      commentLimitReached={commentLimitReached}
+      commentAuthor={commentAuthor}
+      onCommentAuthorChange={onCommentAuthorChange}
+      onAddComment={onAddComment}
       onClose={closeFocus}
       position={focusPosition}
       canPrev={focusRowPosition > 0}

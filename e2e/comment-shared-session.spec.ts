@@ -78,3 +78,38 @@ test('получатель открывает ссылку и оставляет
     await viewerContext.close()
   }
 })
+
+test('комментарий из увеличенного окна блока', async ({ browser }) => {
+  const response = await fetch(`${SHARE_ORIGIN}/api/shares`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session: buildSharePayload(demo), ttlDays: 7 }),
+  })
+  if (!response.ok) throw new Error(`publish failed: ${response.status}`)
+  const share = (await response.json()) as { url: string }
+
+  const viewerContext = await browser.newContext()
+  const viewer = await viewerContext.newPage()
+  try {
+    await viewer.goto(share.url)
+    await expect(viewer.getByTestId('session-title')).toContainText('Demo', { timeout: 30_000 })
+
+    await viewer.getByTestId('block-expand').first().click()
+    await expect(viewer.getByTestId('block-focus-dialog')).toBeVisible()
+
+    const thread = viewer.getByTestId('focus-comment-thread')
+    await thread.getByTestId('comment-add').click()
+    await thread.getByTestId('comment-author-input').fill('Из фокуса')
+    await thread.getByTestId('comment-input').fill('Комментарий из большого окна')
+    await thread.getByTestId('comment-save').click()
+    await expect(viewer.getByTestId('comments-count')).toHaveText('1')
+
+    await viewer.getByTestId('block-focus-close').click()
+    await expect(viewer.getByTestId('block-focus-dialog')).toHaveCount(0)
+    await expect(viewer.getByTestId('step-comment-badge').first()).toContainText('1')
+    await expect(viewer.getByText('Комментарий из большого окна')).toBeVisible()
+    await expect(viewer.getByTestId('comment-author').first()).toContainText('Из фокуса')
+  } finally {
+    await viewerContext.close()
+  }
+})
