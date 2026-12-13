@@ -2,6 +2,8 @@ import {
   asNotebookEditMode,
   asNumber,
   asOptionalString,
+  asSessionModel,
+  asSessionUsage,
   asString,
   isRecord,
   SESSION_FORMAT_VERSION,
@@ -10,6 +12,7 @@ import {
   type Session,
   type SessionEvent,
   type SessionSource,
+  type SessionUsage,
   type TextEdit,
   type TodoItem,
   type ToolCall,
@@ -165,13 +168,15 @@ function coerceEvent(value: unknown, index: number): SessionEvent | null {
   const kind = asString(value.kind)
   const id = asString(value.id, `event-${index}`)
   const ts = asNumber(value.ts, index)
+  const usage = asSessionUsage(value.usage)
+  const usageFields: { usage?: SessionUsage } = usage ? { usage } : {}
 
   if (kind === 'user_message' || kind === 'assistant_message') {
-    return { kind, id, ts, text: asString(value.text) }
+    return { kind, id, ts, text: asString(value.text), ...usageFields }
   }
 
   if (kind === 'reasoning') {
-    return { kind, id, ts, text: asString(value.text) }
+    return { kind, id, ts, text: asString(value.text), ...usageFields }
   }
 
   if (kind === 'tool') {
@@ -187,6 +192,7 @@ function coerceEvent(value: unknown, index: number): SessionEvent | null {
       output: asOptionalString(value.output),
       isError: value.isError === true,
       durationMs: typeof value.durationMs === 'number' ? value.durationMs : undefined,
+      ...usageFields,
       ...(patch !== undefined ? { patch } : {}),
       ...(patchChanges.length > 0 ? { patchChanges } : {}),
     }
@@ -215,6 +221,12 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
       : 'Imported session'
   const fsDeltas = coerceFsDeltas(record.fsDeltas)
   const notes = coerceNotes(record.notes)
+  const model = asSessionModel(record.model)
+  const usage = asSessionUsage(record.usage)
+  const durationMs =
+    typeof record.durationMs === 'number' && Number.isFinite(record.durationMs)
+      ? record.durationMs
+      : undefined
   const reconstruction =
     isRecord(record.reconstruction) && record.reconstruction.status === 'unavailable'
       ? {
@@ -232,6 +244,9 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
     createdAt: typeof record.createdAt === 'number' ? record.createdAt : events[0]?.ts,
     updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : events.at(-1)?.ts,
     events,
+    ...(model ? { model } : {}),
+    ...(usage ? { usage } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
     ...(fsDeltas.length > 0 ? { fsDeltas } : {}),
     ...(notes.length > 0 ? { notes } : {}),
     ...(reconstruction ? { reconstruction } : {}),

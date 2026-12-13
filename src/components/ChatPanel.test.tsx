@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildReplay } from '../core/engine/replay'
@@ -105,4 +105,118 @@ describe('ChatPanel block focus', () => {
     expect(onPlay).not.toHaveBeenCalled()
     expect(onSelect).not.toHaveBeenCalled()
   })
+
+  it('opens the block and selects the step when an inactive block is clicked', () => {
+    const onPause = vi.fn()
+    const onPlay = vi.fn()
+    const onSelect = vi.fn()
+    renderPanel(true, onPause, onPlay, onSelect)
+
+    const inactive = container.querySelector<HTMLDivElement>('.bubble.assistant')
+    expect(inactive).not.toBeNull()
+    act(() => {
+      inactive!.click()
+    })
+
+    expect(onSelect).toHaveBeenCalledWith(1)
+    expect(onPause).toHaveBeenCalledTimes(1)
+
+    const dialog = container.querySelector('[data-testid="block-focus-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.textContent).toContain('Ответ агента')
+  })
+
+  it('opens the active block on click without selecting the step', () => {
+    const onPause = vi.fn()
+    const onPlay = vi.fn()
+    const onSelect = vi.fn()
+    renderPanel(false, onPause, onPlay, onSelect)
+
+    const active = container.querySelector<HTMLDivElement>('.bubble.user.is-active')
+    expect(active).not.toBeNull()
+    act(() => {
+      active!.click()
+    })
+
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onPause).not.toHaveBeenCalled()
+
+    const dialog = container.querySelector('[data-testid="block-focus-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.textContent).toContain(longText)
+  })
 })
+
+function NavigationHarness({ onTogglePlay }: { onTogglePlay: () => void }) {
+  const [activeIndex, setActiveIndex] = useState(0)
+  return (
+    <ChatPanel
+      rows={rows}
+      activeIndex={activeIndex}
+      visibleCount={rows.length}
+      time={firstStep.startMs}
+      playing={false}
+      onStepSelect={setActiveIndex}
+      onNavigateStep={(index) => {
+        setActiveIndex(index)
+        return true
+      }}
+      onTogglePlay={onTogglePlay}
+      onPause={vi.fn()}
+      onPlay={vi.fn()}
+      stepJumpToken={0}
+    />
+  )
+}
+
+function renderNavigation(onTogglePlay: () => void): void {
+  act(() => {
+    root.render(<NavigationHarness onTogglePlay={onTogglePlay} />)
+  })
+}
+
+describe('ChatPanel block navigation', () => {
+  it('keeps the active step on open and switches blocks from the window', () => {
+    renderNavigation(vi.fn())
+
+    clickExpand()
+    const dialog = container.querySelector('[data-testid="block-focus-dialog"]')!
+    expect(dialog.textContent).toContain(longText)
+    expect(container.querySelector('[data-testid="block-focus-position"]')?.textContent).toBe(
+      '1/2',
+    )
+    expect(
+      container.querySelector<HTMLButtonElement>('[data-testid="block-focus-prev"]')?.disabled,
+    ).toBe(true)
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="block-focus-next"]')!.click()
+    })
+    expect(dialog.textContent).toContain('Ответ агента')
+    expect(container.querySelector('[data-testid="block-focus-position"]')?.textContent).toBe(
+      '2/2',
+    )
+    expect(
+      container.querySelector<HTMLButtonElement>('[data-testid="block-focus-next"]')?.disabled,
+    ).toBe(true)
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="block-focus-prev"]')!.click()
+    })
+    expect(dialog.textContent).toContain(longText)
+  })
+
+  it('toggles playback from the window with space', () => {
+    const onTogglePlay = vi.fn()
+    renderNavigation(onTogglePlay)
+
+    clickExpand()
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }),
+      )
+    })
+    expect(onTogglePlay).toHaveBeenCalledTimes(1)
+  })
+})
+

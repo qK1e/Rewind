@@ -1,5 +1,6 @@
 export const DEFAULT_SESSION_TITLE = 'Untitled session'
 const MAX_TITLE_LENGTH = 200
+export const MAX_COMMENT_AUTHOR_LENGTH = 100
 
 export interface PublishRequestValue {
   session: Record<string, unknown>
@@ -70,4 +71,66 @@ export function validatePublishBody(
       : DEFAULT_SESSION_TITLE
 
   return { ok: true, value: { session, ttlDays: requestedTtl, title } }
+}
+
+export type CommentTarget =
+  | { kind: 'step'; eventId: string }
+  | { kind: 'change'; eventId: string; path: string }
+
+export interface CommentRequestValue {
+  text: string
+  target: CommentTarget
+  author?: string
+}
+
+export type CommentValidation =
+  | { ok: true; value: CommentRequestValue }
+  | { ok: false; code: 'invalid_payload'; message: string }
+
+function coerceCommentTarget(value: unknown): CommentTarget | null {
+  if (!isPlainObject(value)) return null
+  const eventId = typeof value.eventId === 'string' ? value.eventId.trim() : ''
+  if (!eventId) return null
+  if (value.kind === 'step') return { kind: 'step', eventId }
+  if (value.kind === 'change') {
+    const path = typeof value.path === 'string' ? value.path.trim() : ''
+    if (!path) return null
+    return { kind: 'change', eventId, path }
+  }
+  return null
+}
+
+/**
+ * Проверяет тело добавления комментария: непустой текст в пределах лимита и
+ * корректная цель. Ничего не сохраняет.
+ */
+export function validateCommentBody(
+  body: unknown,
+  options: { maxLength: number },
+): CommentValidation {
+  if (!isPlainObject(body)) {
+    return { ok: false, code: 'invalid_payload', message: 'Тело запроса должно быть объектом' }
+  }
+
+  const text = typeof body.text === 'string' ? body.text.trim() : ''
+  if (!text) {
+    return { ok: false, code: 'invalid_payload', message: 'Текст комментария не может быть пустым' }
+  }
+  if (text.length > options.maxLength) {
+    return {
+      ok: false,
+      code: 'invalid_payload',
+      message: `Текст комментария длиннее ${options.maxLength} символов`,
+    }
+  }
+
+  const target = coerceCommentTarget(body.target)
+  if (!target) {
+    return { ok: false, code: 'invalid_payload', message: 'Некорректная цель комментария' }
+  }
+
+  const rawAuthor = typeof body.author === 'string' ? body.author.trim() : ''
+  const author = rawAuthor ? rawAuthor.slice(0, MAX_COMMENT_AUTHOR_LENGTH) : undefined
+
+  return { ok: true, value: { text, target, ...(author ? { author } : {}) } }
 }

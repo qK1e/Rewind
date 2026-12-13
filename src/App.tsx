@@ -3,6 +3,7 @@ import './App.css'
 import { AboutDialog } from './components/AboutDialog'
 import { ChatPanel } from './components/ChatPanel'
 import { CodeViewer } from './components/CodeViewer'
+import { CommentsDialog } from './components/CommentsDialog'
 import { ExportSessionButton } from './components/ExportSessionButton'
 import {
   FileHistoryControls,
@@ -39,7 +40,7 @@ import {
   writeRevealChunk,
   writeRevealContent,
 } from './core/engine/typing'
-import type { Note, NoteTarget, SessionMeta } from './core/model'
+import type { Comment, Note, NoteTarget, SessionMeta } from './core/model'
 import {
   searchSession,
   type SearchHit,
@@ -92,6 +93,7 @@ import { useSessionSearch } from './hooks/useSessionSearch'
 import { useFavorites } from './hooks/useFavorites'
 import { useAppUpdate } from './hooks/useAppUpdate'
 import { useSharedSession } from './hooks/useSharedSession'
+import { useSharedComments } from './hooks/useSharedComments'
 import { useAppVersion } from './hooks/useAppVersion'
 import { useWhatsNew } from './hooks/useWhatsNew'
 import {
@@ -104,8 +106,14 @@ import {
   stepNoteCounts,
 } from './core/notes/notes'
 import { readSessionNotes, writeSessionNotes } from './lib/notesStorage'
+import {
+  MAX_COMMENTS_PER_SHARE,
+  changeComments,
+  fileCommentCounts,
+} from './core/comments/comments'
 import { bundledChangelog } from './lib/changelog'
-import { sessionKey, sessionSourceLabel } from './lib/sessionList'
+import { sessionKey, sessionModelLabel, sessionSourceLabel } from './lib/sessionList'
+import { sessionMetricsLabel } from './lib/sessionMetrics'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
 
 const TerminalPanel = lazy(() =>
@@ -113,6 +121,7 @@ const TerminalPanel = lazy(() =>
 )
 
 const NO_CHANGED_LINES: number[] = []
+const EMPTY_COMMENTS: Comment[] = []
 const EMPTY_FOCUS_TIMELINE: FocusTimeline = { segments: [], totalMs: 0 }
 const EMPTY_SEARCH_RESULTS: SearchResults = {
   hits: [],
@@ -159,6 +168,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const { loadSession } = player
   const shareMode = Boolean(shareId)
   const shared = useSharedSession(shareId ?? null)
+  const sharedComments = useSharedComments(shareId ?? null)
+  const comments =
+    shareMode && sharedComments.state.kind === 'ready' ? sharedComments.state.comments : EMPTY_COMMENTS
+  const commentsError =
+    shareMode && sharedComments.state.kind === 'error' ? sharedComments.state.message : null
   const { favorites, toggleFavorite } = useFavorites(!shareMode)
   const appUpdate = useAppUpdate()
   const appVersion = useAppVersion()
@@ -186,6 +200,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
   } | null>(null)
   const [notes, setNotes] = useState<Note[]>([])
   const [notesOpen, setNotesOpen] = useState(false)
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [commentAuthor, setCommentAuthor] = useState('')
   const [notesStorageError, setNotesStorageError] = useState<string | null>(null)
   const notesRef = useRef<Note[]>([])
   const notesSessionRef = useRef<SessionMeta | null>(null)
@@ -642,6 +658,19 @@ function App({ shareId = null }: { shareId?: string | null }) {
     : false
 
   const replay = player.replay
+
+  const sessionMetrics = useMemo(
+    () =>
+      player.session
+        ? sessionMetricsLabel({
+            usage: player.session.usage,
+            durationMs: player.session.durationMs,
+            stepCount: replay?.steps.length,
+            toolCount: player.session.events.filter((event) => event.kind === 'tool').length,
+          })
+        : '',
+    [player.session, replay],
+  )
   const focusTimeline = useMemo(
     () =>
       replay
@@ -697,6 +726,13 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const previousStep =
     !focusMode && replay ? adjacentStepIndex(replay.steps, activeIndex, -1) : null
   const nextStep = !focusMode && replay ? adjacentStepIndex(replay.steps, activeIndex, 1) : null
+  // Конец таймлайна: воспроизведение завершено и стоит на паузе. В этом
+  // состоянии пробел и ▶ не перезапускают сессию — это доступно только через ↺.
+  const playbackEnded =
+    Boolean(replay) &&
+    player.totalMs > 0 &&
+    !player.playing &&
+    player.frontierTime >= player.totalMs
   const focusSegmentIndex = focusPoint?.segmentIndex ?? -1
   const canPrevStep = focusMode ? focusSegmentIndex > 0 : previousStep !== null
   const canNextStep = focusMode
@@ -929,6 +965,31 @@ function App({ shareId = null }: { shareId?: string | null }) {
   )
   const activeFileNoteCount = displayPath ? (noteFileCounts.get(displayPath) ?? 0) : 0
   const noteLimitReached = notes.length >= MAX_NOTES_PER_SESSION
+
+  const commentFileCounts = useMemo(() => fileCommentCounts(comments), [comments])
+  const activeChangeComments = useMemo(
+    () => changeComments(comments, activeEventId ?? '', displayPath),
+    [comments, activeEventId, displayPath],
+  )
+  const activeFileCommentCount = displayPath ? (commentFileCounts.get(displayPath) ?? 0) : 0
+  const commentLimitReached = comments.length >= MAX_COMMENTS_PER_SHARE
+  const addSharedComment = sharedComments.addComment
+  const handleAddComment = useCallback(
+    (target: NoteTarget, text: string) =>
+      addSharedComment(target, text, commentAuthor.trim() || undefined),
+    [addSharedComment, commentAuthor],
+  )
+  const handleAddChangeComment = useCallback(
+    (text: string) => {
+      if (!activeEventId || !displayPath) return Promise.resolve()
+      return addSharedComment(
+        { kind: 'change', eventId: activeEventId, path: displayPath },
+        text,
+        commentAuthor.trim() || undefined,
+      )
+    },
+    [addSharedComment, activeEventId, displayPath, commentAuthor],
+  )
   const sessionWithNotes = useMemo(() => {
     if (!player.session) return null
     return { ...player.session, notes: notes.length > 0 ? notes : undefined }
@@ -1082,6 +1143,27 @@ function App({ shareId = null }: { shareId?: string | null }) {
     [replay, focusMode, focusTimeline, pause, seekStep, bumpStepJump],
   )
 
+  const navigateStepTo = useCallback(
+    (index: number): boolean => {
+      if (!replay) return false
+      if (focusMode) {
+        const target = focusStartOf(focusTimeline, index)
+        if (target === null) return false
+        pause()
+        seekStep(target)
+        bumpStepJump()
+        return true
+      }
+      const step = replay.steps[index]
+      if (!step) return false
+      pause()
+      seekStep(step.startMs)
+      bumpStepJump()
+      return true
+    },
+    [replay, focusMode, focusTimeline, pause, seekStep, bumpStepJump],
+  )
+
   const toggleFocusEdits = useCallback(() => {
     if (!replay || !hasEdits) return
     pause()
@@ -1132,13 +1214,13 @@ function App({ shareId = null }: { shareId?: string | null }) {
     bumpStepJump,
   ])
 
-  // Переход из списка заметок останавливает воспроизведение и показывает
-  // целевой блок. Заметка вне режима «Только правки» выводит из него,
+  // Переход из списка комментариев и заметок останавливает воспроизведение и
+  // показывает целевой блок. Цель вне режима «Только правки» выводит из него,
   // чтобы шаг не остался скрытым.
-  const navigateToNote = useCallback(
-    (note: Note) => {
+  const navigateToTarget = useCallback(
+    (target: NoteTarget) => {
       if (!replay) return
-      const index = replay.steps.findIndex((step) => step.event.id === note.target.eventId)
+      const index = replay.steps.findIndex((step) => step.event.id === target.eventId)
       if (index < 0) return
       pause()
       const focusTarget = focusStartOf(focusTimeline, index)
@@ -1147,17 +1229,18 @@ function App({ shareId = null }: { shareId?: string | null }) {
         setFocusEdits(false)
         setTimeline(null, { current: real, retro: real })
       } else {
-        const target = focusMode ? focusTarget : replay.steps[index].startMs
-        if (target === null) return
-        seekStep(target)
+        const time = focusMode ? focusTarget : replay.steps[index].startMs
+        if (time === null) return
+        seekStep(time)
       }
       bumpStepJump()
-      if (note.target.kind === 'change') {
-        setPendingFileSearch({ path: note.target.path, stepIndex: index })
+      if (target.kind === 'change') {
+        setPendingFileSearch({ path: target.path, stepIndex: index })
       } else {
         setPendingFileSearch(null)
       }
       setNotesOpen(false)
+      setCommentsOpen(false)
     },
     [
       replay,
@@ -1168,6 +1251,16 @@ function App({ shareId = null }: { shareId?: string | null }) {
       seekStep,
       bumpStepJump,
     ],
+  )
+
+  const navigateToNote = useCallback(
+    (note: Note) => navigateToTarget(note.target),
+    [navigateToTarget],
+  )
+
+  const navigateToComment = useCallback(
+    (comment: Comment) => navigateToTarget(comment.target),
+    [navigateToTarget],
   )
 
   useEffect(() => {
@@ -1291,8 +1384,18 @@ function App({ shareId = null }: { shareId?: string | null }) {
               </span>
               <span className="session-source">
                 {sessionSourceLabel(player.session)}
+                {player.session.model ? ` · ${sessionModelLabel(player.session)}` : ''}
                 {player.session.directory ? ` · ${player.session.directory}` : ''}
               </span>
+              {sessionMetrics ? (
+                <span
+                  className="session-usage"
+                  data-testid="session-usage"
+                  title="Расход сессии: токены, стоимость в единицах провайдера, длительность и объём"
+                >
+                  {sessionMetrics}
+                </span>
+              ) : null}
               {shareMode && shareExpiresAt ? (
                 <span className="session-source" data-testid="share-viewer-expiry">
                   Ссылка действует до {formatShareExpiry(shareExpiresAt)}
@@ -1315,6 +1418,22 @@ function App({ shareId = null }: { shareId?: string | null }) {
               key={currentSessionKey ?? player.session?.id}
               session={sessionWithNotes}
             />
+          ) : null}
+          {shareMode && player.session ? (
+            <button
+              type="button"
+              className="comments-toggle"
+              onClick={() => setCommentsOpen(true)}
+              disabled={!replay}
+              aria-label={`Комментарии: ${comments.length}`}
+              title="Список комментариев к ссылке"
+              data-testid="comments-toggle"
+            >
+              <span aria-hidden="true">💬</span> Комментарии
+              <span className="count" data-testid="comments-count">
+                {comments.length}
+              </span>
+            </button>
           ) : null}
           {player.session ? (
             <button
@@ -1373,6 +1492,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
         frontierTime={player.frontierTime}
         totalMs={player.totalMs}
         playing={player.playing}
+        ended={playbackEnded}
         speed={player.speed}
         disabled={!replay}
         stepPosition={stepPosition}
@@ -1432,6 +1552,15 @@ function App({ shareId = null }: { shareId?: string | null }) {
         />
       ) : null}
 
+      {shareMode && commentsOpen && player.session ? (
+        <CommentsDialog
+          comments={comments}
+          steps={replay?.steps ?? []}
+          onNavigate={navigateToComment}
+          onClose={() => setCommentsOpen(false)}
+        />
+      ) : null}
+
       {error ? (
         <div className="error-banner" data-testid="load-error">
           {error}
@@ -1444,6 +1573,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
           data-testid="notes-storage-warning"
         >
           {notesStorageError}
+        </div>
+      ) : null}
+      {commentsError ? (
+        <div className="comments-error-banner" role="status" data-testid="comments-error">
+          Комментарии недоступны: {commentsError}
         </div>
       ) : null}
       {liveStatus === 'error' && liveStopped && liveMessage ? (
@@ -1464,6 +1598,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
           highlightQuery={searchHighlight}
           highlightPhrase={searchExact}
           onStepSelect={selectStep}
+          onNavigateStep={navigateStepTo}
+          onTogglePlay={player.toggle}
           onPause={player.pause}
           onPlay={player.play}
           stepJumpToken={stepJumpToken}
@@ -1475,6 +1611,12 @@ function App({ shareId = null }: { shareId?: string | null }) {
           noteLimitReached={noteLimitReached}
           onSaveNote={saveStepNote}
           onDeleteNote={deleteNote}
+          comments={shareMode ? comments : undefined}
+          canComment={shareMode}
+          commentLimitReached={commentLimitReached}
+          commentAuthor={commentAuthor}
+          onCommentAuthorChange={setCommentAuthor}
+          onAddComment={handleAddComment}
         />
 
         <div className="center-column">
@@ -1508,6 +1650,13 @@ function App({ shareId = null }: { shareId?: string | null }) {
               )
             }}
             onDeleteNote={deleteNote}
+            fileCommentCount={activeFileCommentCount}
+            changeComments={activeChangeComments}
+            canComment={shareMode}
+            commentLimitReached={commentLimitReached}
+            commentAuthor={commentAuthor}
+            onCommentAuthorChange={setCommentAuthor}
+            onAddChangeComment={handleAddChangeComment}
             history={
               <FileHistoryControls
                 changeAvailable={activeChange}
@@ -1545,6 +1694,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
             selectedPath={displayPath}
             activePath={activeFile}
             noteCounts={noteFileCounts}
+            commentCounts={shareMode ? commentFileCounts : undefined}
             onSelect={(path) => setSelection({ path, autoPath })}
           />
           {!player.session && !shareMode ? (

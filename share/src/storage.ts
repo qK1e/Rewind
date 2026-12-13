@@ -20,18 +20,38 @@ export interface ShareMeta {
   deleteTokenHash: string
 }
 
+export type StoredCommentTarget =
+  | { kind: 'step'; eventId: string }
+  | { kind: 'change'; eventId: string; path: string }
+
+/** Комментарий получателя, сохранённый share-сервисом вместе с публикацией. */
+export interface StoredComment {
+  id: string
+  target: StoredCommentTarget
+  text: string
+  createdAt: number
+  author?: string
+}
+
+export type AppendCommentResult = 'ok' | 'limit'
+
 export class ShareStore {
   readonly sharesDir: string
+  readonly commentsDir: string
   readonly tmpDir: string
+
+  private readonly commentQueues = new Map<string, Promise<void>>()
 
   constructor(readonly dataDir: string) {
     this.sharesDir = path.join(dataDir, 'shares')
+    this.commentsDir = path.join(dataDir, 'comments')
     this.tmpDir = path.join(dataDir, 'tmp')
   }
 
   /** Создаёт каталоги и проверяет, что в них можно писать. */
   async init(): Promise<void> {
     await mkdir(this.sharesDir, { recursive: true })
+    await mkdir(this.commentsDir, { recursive: true })
     await mkdir(this.tmpDir, { recursive: true })
     const probe = path.join(this.tmpDir, `.probe-${randomBytes(6).toString('hex')}`)
     try {
@@ -47,6 +67,10 @@ export class ShareStore {
 
   private metaPath(id: string): string {
     return path.join(this.sharesDir, `${id}.meta.json`)
+  }
+
+  private commentsPath(id: string): string {
+    return path.join(this.commentsDir, `${id}.json`)
   }
 
   private async writeAtomic(target: string, data: Buffer | string): Promise<void> {
@@ -106,15 +130,70 @@ export class ShareStore {
     return payload.toString('utf8')
   }
 
-  /** Удаляет и payload, и метаданные. Возвращает true, если запись существовала. */
+  /** Удаляет и payload, и метаданные, и комментарии. Возвращает true, если запись существовала. */
   async delete(id: string): Promise<boolean> {
     if (!isValidShareId(id)) return false
     const existed = (await this.readMeta(id)) !== null
     await Promise.all([
       rm(this.metaPath(id), { force: true }),
       rm(this.payloadPath(id), { force: true }),
+      rm(this.commentsPath(id), { force: true }),
     ])
     return existed
+  }
+
+  /** Читает комментарии публикации. Отсутствие файла или битые записи — пустой список. */
+  async readComments(id: string): Promise<StoredComment[]> {
+    if (!isValidShareId(id)) return []
+    let text: string
+    try {
+      text = await readFile(this.commentsPath(id), 'utf8')
+    } catch (cause) {
+      if (isNotFound(cause)) return []
+      throw cause
+    }
+    try {
+      const parsed = JSON.parse(text) as unknown
+      if (!Array.isArray(parsed)) return []
+      return parsed
+        .map(parseStoredComment)
+        .filter((comment): comment is StoredComment => comment !== null)
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * Добавляет комментарий, если не достигнут лимит. Записи сериализуются по
+   * идентификатору публикации, поэтому одновременные получатели не теряют
+   * комментарии друг друга при read-modify-write.
+   */
+  appendComment(
+    id: string,
+    comment: StoredComment,
+    limit: number,
+  ): Promise<AppendCommentResult> {
+    if (!isValidShareId(id)) return Promise.resolve('limit')
+    return this.withCommentLock(id, async () => {
+      const existing = await this.readComments(id)
+      if (existing.length >= limit) return 'limit'
+      const next = [...existing, comment]
+      await this.writeAtomic(this.commentsPath(id), JSON.stringify(next))
+      return 'ok'
+    })
+  }
+
+  private withCommentLock<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.commentQueues.get(id) ?? Promise.resolve()
+    const next = previous.then(task, task)
+    this.commentQueues.set(
+      id,
+      next.then(
+        () => undefined,
+        () => undefined,
+      ),
+    )
+    return next
   }
 
   /** Удаляет публикации, истёкшие более `retentionMs` назад. */
@@ -170,5 +249,34 @@ function parseMeta(value: unknown): ShareMeta | null {
     size: record.size,
     title: record.title,
     deleteTokenHash: record.deleteTokenHash,
+  }
+}
+
+function parseStoredTarget(value: unknown): StoredCommentTarget | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (typeof record.eventId !== 'string' || !record.eventId) return null
+  if (record.kind === 'step') return { kind: 'step', eventId: record.eventId }
+  if (record.kind === 'change' && typeof record.path === 'string' && record.path) {
+    return { kind: 'change', eventId: record.eventId, path: record.path }
+  }
+  return null
+}
+
+function parseStoredComment(value: unknown): StoredComment | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (typeof record.id !== 'string' || !record.id) return null
+  if (typeof record.text !== 'string') return null
+  if (typeof record.createdAt !== 'number') return null
+  const target = parseStoredTarget(record.target)
+  if (!target) return null
+  const author = typeof record.author === 'string' && record.author ? record.author : undefined
+  return {
+    id: record.id,
+    target,
+    text: record.text,
+    createdAt: record.createdAt,
+    ...(author ? { author } : {}),
   }
 }

@@ -16,6 +16,7 @@ function render(overrides: Partial<Parameters<typeof TransportBar>[0]> = {}): vo
     frontierTime: 0,
     totalMs: 1000,
     playing: false,
+    ended: false,
     speed: 1,
     disabled: false,
     stepPosition: { current: 1, total: 5 },
