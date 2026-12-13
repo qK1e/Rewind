@@ -23,6 +23,9 @@ export interface ShareConfig {
   defaultTtlDays: SupportedTtlDays
   rateLimit: number
   rateWindowMs: number
+  commentRateLimit: number
+  maxCommentLength: number
+  maxCommentsPerShare: number
   trustProxy: boolean
 }
 
@@ -108,6 +111,9 @@ export function loadConfig(env: Env = process.env): ShareConfig {
     defaultTtlDays: defaultTtlDays as SupportedTtlDays,
     rateLimit: readPositiveInt(env, 'SHARE_RATE_LIMIT', 10),
     rateWindowMs: readPositiveInt(env, 'SHARE_RATE_WINDOW_SECONDS', 600) * 1_000,
+    commentRateLimit: readPositiveInt(env, 'SHARE_COMMENT_RATE_LIMIT', 30),
+    maxCommentLength: readPositiveInt(env, 'SHARE_MAX_COMMENT_LENGTH', 2000),
+    maxCommentsPerShare: readPositiveInt(env, 'SHARE_MAX_COMMENTS_PER_SHARE', 500),
     trustProxy: readBoolean(env, 'SHARE_TRUST_PROXY', false),
   }
 }

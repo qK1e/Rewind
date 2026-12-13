@@ -1,7 +1,8 @@
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
-import type { Note } from '../core/model'
+import type { Comment, Note } from '../core/model'
 import { isContentKnown } from '../lib/codePanel'
 import type { DiffStats } from '../lib/diff'
+import { CommentThread } from './CommentThread'
 import { DiffView } from './DiffView'
 import type { FileViewMode } from './FileHistoryControls'
 import { NoteThread } from './NoteThread'
@@ -34,6 +35,11 @@ interface CodeViewerProps {
   noteLimitReached?: boolean
   onSaveChangeNote?: (noteId: string | null, text: string) => void
   onDeleteNote?: (noteId: string) => void
+  fileCommentCount?: number
+  changeComments?: readonly Comment[]
+  canComment?: boolean
+  commentLimitReached?: boolean
+  onAddChangeComment?: (text: string) => Promise<unknown>
 }
 
 export function CodeViewer({
@@ -58,6 +64,11 @@ export function CodeViewer({
   noteLimitReached = false,
   onSaveChangeNote,
   onDeleteNote,
+  fileCommentCount = 0,
+  changeComments,
+  canComment = false,
+  commentLimitReached = false,
+  onAddChangeComment,
 }: CodeViewerProps) {
   const [changeEditorOpen, setChangeEditorOpen] = useState(false)
   const changeView = before !== null
@@ -101,6 +112,18 @@ export function CodeViewer({
             <span aria-hidden="true">✦</span> {fileNoteCount}
           </span>
         ) : null}
+        {fileCommentCount > 0 ? (
+          <span
+            className="comment-badge"
+            role="note"
+            tabIndex={0}
+            aria-label={`Комментариев к файлу: ${fileCommentCount}`}
+            title={`Комментариев к файлу: ${fileCommentCount}`}
+            data-testid="file-comment-badge"
+          >
+            <span aria-hidden="true">💬</span> {fileCommentCount}
+          </span>
+        ) : null}
         {path && showChangeNotes && changeEditable && !changeEditorOpen && (changeNotes?.length ?? 0) === 0 ? (
           <button
             type="button"
@@ -133,6 +156,24 @@ export function CodeViewer({
               setChangeEditorOpen(false)
             }}
             onDelete={onDeleteNote}
+          />
+        </div>
+      ) : null}
+
+      {path && showChangeNotes && ((changeComments?.length ?? 0) > 0 || canComment) ? (
+        <div className="code-comments">
+          <CommentThread
+            comments={changeComments ?? []}
+            target={{ kind: 'change', eventId: '', path }}
+            canComment={canComment}
+            limitReached={commentLimitReached}
+            addLabel="Комментарий к изменению"
+            testId="change-comment-thread"
+            onAdd={
+              onAddChangeComment
+                ? (_target, text) => onAddChangeComment(text)
+                : undefined
+            }
           />
         </div>
       ) : null}

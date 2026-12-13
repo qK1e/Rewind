@@ -63,6 +63,19 @@ export interface Note {
   updatedAt: number
 }
 
+/**
+ * Комментарий получателя к опубликованной сессии. Отдельная сущность от
+ * `Note`: не хранится локально, не входит в payload сессии и не имеет
+ * локального идентификатора и времени обновления.
+ */
+export interface Comment {
+  id: string
+  target: NoteTarget
+  text: string
+  createdAt: number
+  author?: string
+}
+
 export interface Session extends SessionMeta {
   version: typeof SESSION_FORMAT_VERSION
   events: SessionEvent[]

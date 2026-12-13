@@ -21,6 +21,7 @@ import {
 import { buildSharePayload, checkPayloadSize, payloadByteSize } from '../core/share/payload'
 import { addShareLink, loadShareLinks, removeShareLink, type ShareLinkRecord } from '../lib/shareHistory'
 import { sessionSourceLabel } from '../lib/sessionList'
+import { ShareCommentsDialog } from './ShareCommentsDialog'
 
 type Stage = 'configure' | 'uploading' | 'success' | 'error'
 
@@ -121,6 +122,11 @@ export function ShareDialog({
   const [copied, setCopied] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [links, setLinks] = useState<ShareLinkRecord[]>(() => loadShareLinks(storage?.local, now()))
+  const [commentsTarget, setCommentsTarget] = useState<{
+    baseUrl: string
+    id: string
+    title: string
+  } | null>(null)
 
   const uploadController = useRef<AbortController | null>(null)
   const configController = useRef<AbortController | null>(null)
@@ -507,6 +513,20 @@ export function ShareDialog({
                     <button
                       type="button"
                       className="ghost-button"
+                      onClick={() =>
+                        setCommentsTarget({
+                          baseUrl: shareBaseUrlFromLink(link.url),
+                          id: link.id,
+                          title: link.title,
+                        })
+                      }
+                      data-testid={`share-history-comments-${link.id}`}
+                    >
+                      Комментарии
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-button"
                       onClick={() => void revokeRecord(link)}
                       data-testid={`share-history-revoke-${link.id}`}
                     >
@@ -581,6 +601,20 @@ export function ShareDialog({
                   </p>
                 ) : null}
                 <div className="share-actions">
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() =>
+                      setCommentsTarget({
+                        baseUrl: shareBaseUrlFromLink(result.url),
+                        id: result.id,
+                        title: session.title,
+                      })
+                    }
+                    data-testid="share-view-comments"
+                  >
+                    Комментарии
+                  </button>
                   <a className="ghost-button" href={result.url} target="_blank" rel="noreferrer">
                     Открыть
                   </a>
@@ -637,6 +671,15 @@ export function ShareDialog({
               </button>
             </div>
           </div>
+        ) : null}
+
+        {commentsTarget ? (
+          <ShareCommentsDialog
+            baseUrl={commentsTarget.baseUrl}
+            id={commentsTarget.id}
+            title={commentsTarget.title}
+            onClose={() => setCommentsTarget(null)}
+          />
         ) : null}
       </div>
     </div>

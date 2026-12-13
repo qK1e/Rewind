@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   ShareError,
+  addComment,
   fetchConfig,
+  listComments,
   publish,
   readSharedSession,
   revoke,
@@ -188,8 +190,7 @@ describe('revoke', () => {
   })
 })
 
-describe('readSharedSession', () => {
-  it('читает payload и срок из заголовка', async () => {
+describe('readSharedSession', () => {  it('читает payload и срок из заголовка', async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse(SESSION, 200, { 'X-Share-Expires-At': '2026-12-09T00:00:00.000Z' }),
     )
@@ -212,5 +213,99 @@ describe('readSharedSession', () => {
         fetchImpl: fetchImpl as typeof fetch,
       }),
     ).rejects.toMatchObject({ code: 'invalid_payload' })
+  })
+})
+
+describe('listComments', () => {
+  it('читает комментарии публикации', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        comments: [
+          {
+            id: 'c1',
+            target: { kind: 'step', eventId: 'e1' },
+            text: 'привет',
+            createdAt: '2026-12-13T10:00:00.000Z',
+          },
+        ],
+      }),
+    )
+    const comments = await listComments({
+      baseUrl: 'https://share.example',
+      id: 'abc',
+      fetchImpl: fetchImpl as typeof fetch,
+    })
+
+    expect(comments).toHaveLength(1)
+    expect(comments[0].text).toBe('привет')
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://share.example/api/shares/abc/comments')
+    expect(init.method).toBe('GET')
+  })
+
+  it('возвращает пустой список при некорректном теле', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({}))
+    await expect(
+      listComments({ baseUrl: 'https://share.example', id: 'abc', fetchImpl: fetchImpl as typeof fetch }),
+    ).resolves.toEqual([])
+  })
+})
+
+describe('addComment', () => {
+  it('санитизирует текст и цель перед отправкой', async () => {
+    const body = {
+      comment: {
+        id: 'c1',
+        target: { kind: 'change', eventId: 'e1', path: 'cart.ts' },
+        text: 'файл cart.ts',
+        createdAt: '2026-12-13T10:00:00.000Z',
+      },
+    }
+    const fetchImpl = vi.fn(async () => jsonResponse(body, 201))
+    const comment = await addComment({
+      baseUrl: 'https://share.example',
+      id: 'abc',
+      text: '  файл D:\\work\\shop\\cart.ts  ',
+      target: { kind: 'change', eventId: 'e1', path: 'C:\\work\\shop\\cart.ts' },
+      author: 'Анна',
+      fetchImpl: fetchImpl as typeof fetch,
+    })
+
+    expect(comment.id).toBe('c1')
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://share.example/api/shares/abc/comments')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({
+      text: 'файл cart.ts',
+      target: { kind: 'change', eventId: 'e1', path: 'cart.ts' },
+      author: 'Анна',
+    })
+  })
+
+  it('не отправляет пустой комментарий', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({}, 201))
+    await expect(
+      addComment({
+        baseUrl: 'https://share.example',
+        id: 'abc',
+        text: '   ',
+        target: { kind: 'step', eventId: 'e1' },
+        fetchImpl: fetchImpl as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_payload' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('маппит ошибку лимита комментариев', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ error: { code: 'comment_limit' } }, 409))
+    await expect(
+      addComment({
+        baseUrl: 'https://share.example',
+        id: 'abc',
+        text: 'x',
+        target: { kind: 'step', eventId: 'e1' },
+        fetchImpl: fetchImpl as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ code: 'comment_limit', status: 409 })
   })
 })

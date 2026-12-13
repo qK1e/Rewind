@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from 'node:path'
 import { SUPPORTED_TTL_DAYS, type ShareConfig } from './config.js'
 import {
+  generateCommentId,
   generateDeleteToken,
   generateShareId,
   hashDeleteToken,
@@ -11,13 +12,15 @@ import {
 } from './ids.js'
 import { stdoutLogger, type RequestLogger } from './logger.js'
 import { RateLimiter } from './rateLimit.js'
-import { EXPIRED_RETENTION_MS, ShareStore } from './storage.js'
+import { EXPIRED_RETENTION_MS, ShareStore, type StoredComment } from './storage.js'
 import { bearerToken, tokensMatch } from './tokens.js'
-import { validatePublishBody } from './validate.js'
+import { validateCommentBody, validatePublishBody } from './validate.js'
 
 const DAY_MS = 24 * 60 * 60 * 1_000
 const HOUR_MS = 60 * 60 * 1_000
 const SWEEP_INTERVAL_MS = HOUR_MS
+/** Отдельный небольшой лимит тела для публичного write-эндпоинта комментариев. */
+const COMMENT_MAX_BYTES = 128 * 1024
 
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
@@ -120,7 +123,15 @@ function sendText(
 }
 
 function originAllowed(config: ShareConfig, origin: string | undefined): boolean {
-  return Boolean(origin && config.allowedOrigins.includes(origin))
+  if (!origin) return false
+  if (config.allowedOrigins.includes(origin)) return true
+  // Просмотр и комментарии обслуживаются тем же сервисом: запросы со страницы
+  // самой публикации должны проходить без отдельной записи в allowedOrigins.
+  try {
+    return new URL(config.publicUrl).origin === origin
+  } catch {
+    return false
+  }
 }
 
 function applyCors(
@@ -196,6 +207,7 @@ interface RequestContext {
   config: ShareConfig
   store: ShareStore
   limiter: RateLimiter
+  commentLimiter: RateLimiter
   now: () => number
 }
 
@@ -336,6 +348,99 @@ async function handleRevoke(
   res.end()
 }
 
+async function findActivePublication(
+  context: RequestContext,
+  res: ServerResponse,
+  method: string,
+  id: string,
+): Promise<boolean> {
+  const meta = await context.store.readMeta(id)
+  if (!meta) {
+    sendError(res, method, 404, 'not_found', 'Публикация не найдена')
+    return false
+  }
+  if (meta.expiresAt <= context.now()) {
+    sendError(res, method, 410, 'expired', 'Срок действия ссылки истёк')
+    return false
+  }
+  return true
+}
+
+async function readCommentBody(
+  req: IncomingMessage,
+  res: ServerResponse,
+  method: string,
+): Promise<{ ok: true; parsed: unknown } | { ok: false }> {
+  const body = await readBody(req, COMMENT_MAX_BYTES)
+  if (!body.ok) {
+    sendError(res, method, 413, 'payload_too_large', 'Комментарий превышает допустимый размер')
+    return { ok: false }
+  }
+  try {
+    return { ok: true, parsed: JSON.parse(body.body.toString('utf8')) }
+  } catch {
+    sendError(res, method, 400, 'invalid_payload', 'Тело запроса не является корректным JSON')
+    return { ok: false }
+  }
+}
+
+async function handleListComments(
+  context: RequestContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+  id: string,
+): Promise<void> {
+  const method = req.method ?? 'GET'
+  if (!(await findActivePublication(context, res, method, id))) return
+  const comments = await context.store.readComments(id)
+  sendJson(res, method, 200, { comments })
+}
+
+async function handleAddComment(
+  context: RequestContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+  id: string,
+): Promise<void> {
+  const { config, store, commentLimiter, now } = context
+  const method = req.method ?? 'POST'
+
+  if (!commentLimiter.take(clientIp(req, config), now())) {
+    sendError(res, method, 429, 'rate_limited', 'Слишком много комментариев, попробуйте позже', {
+      'Retry-After': String(Math.ceil(config.rateWindowMs / 1_000)),
+    })
+    return
+  }
+
+  if (!(await findActivePublication(context, res, method, id))) return
+
+  const body = await readCommentBody(req, res, method)
+  if (!body.ok) return
+
+  const validation = validateCommentBody(body.parsed, { maxLength: config.maxCommentLength })
+  if (!validation.ok) {
+    sendError(res, method, 400, validation.code, validation.message)
+    return
+  }
+
+  const { text, target, author } = validation.value
+  const comment: StoredComment = {
+    id: generateCommentId(),
+    target,
+    text,
+    createdAt: now(),
+    ...(author ? { author } : {}),
+  }
+
+  const result = await store.appendComment(id, comment, config.maxCommentsPerShare)
+  if (result === 'limit') {
+    sendError(res, method, 409, 'comment_limit', 'Достигнут лимит комментариев для этой ссылки')
+    return
+  }
+
+  sendJson(res, method, 201, { comment })
+}
+
 async function serveStatic(
   config: ShareConfig,
   req: IncomingMessage,
@@ -417,7 +522,8 @@ export async function createShareServer(
   const now = options.now ?? Date.now
   const logger = options.logger ?? stdoutLogger
   const limiter = new RateLimiter(config.rateLimit, config.rateWindowMs)
-  const context: RequestContext = { config, store, limiter, now }
+  const commentLimiter = new RateLimiter(config.commentRateLimit, config.rateWindowMs)
+  const context: RequestContext = { config, store, limiter, commentLimiter, now }
 
   const server = createServer((req, res) => {
     const started = performance.now()
@@ -447,7 +553,24 @@ export async function createShareServer(
           maxBytes: config.maxBytes,
           ttlDays: SUPPORTED_TTL_DAYS,
           defaultTtlDays: config.defaultTtlDays,
+          maxCommentLength: config.maxCommentLength,
+          maxCommentsPerShare: config.maxCommentsPerShare,
         })
+        return
+      }
+
+      const commentsMatch = /^\/api\/shares\/([^/]+)\/comments$/.exec(url.pathname)
+      if (commentsMatch) {
+        logId = commentsMatch[1]
+        if (method === 'GET') {
+          await handleListComments(context, req, res, logId)
+          return
+        }
+        if (method === 'POST') {
+          await handleAddComment(context, req, res, logId)
+          return
+        }
+        sendError(res, method, 405, 'method_not_allowed', 'Метод не поддерживается')
         return
       }
 
@@ -503,6 +626,7 @@ export async function createShareServer(
     sweepTimer = setInterval(() => {
       void store.sweep(now(), EXPIRED_RETENTION_MS).catch(() => undefined)
       limiter.cleanup(now())
+      commentLimiter.cleanup(now())
     }, sweepInterval)
     sweepTimer.unref()
   }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReplayStep } from '../core/engine/replay'
 import { isConsoleStep, revealFraction } from '../core/engine/replay'
-import type { Note, SessionEvent } from '../core/model'
+import type { Comment, Note, NoteTarget, SessionEvent } from '../core/model'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { windowRange } from '../lib/windowRange'
 import { BlockFocusModal } from './BlockFocusModal'
@@ -39,6 +39,10 @@ interface ChatPanelProps {
   noteLimitReached?: boolean
   onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
   onDeleteNote?: (noteId: string) => void
+  comments?: readonly Comment[]
+  canComment?: boolean
+  commentLimitReached?: boolean
+  onAddComment?: (target: NoteTarget, text: string) => Promise<unknown>
   onStepSelect: (index: number) => void
   onPause: () => void
   onPlay: () => void
@@ -69,6 +73,10 @@ export function ChatPanel({
   noteLimitReached = false,
   onSaveNote,
   onDeleteNote,
+  comments,
+  canComment = false,
+  commentLimitReached = false,
+  onAddComment,
   onStepSelect,
   onPause,
   onPlay,
@@ -369,6 +377,10 @@ export function ChatPanel({
         noteLimitReached={noteLimitReached}
         onSaveNote={onSaveNote}
         onDeleteNote={onDeleteNote}
+        comments={comments}
+        canComment={canComment}
+        commentLimitReached={commentLimitReached}
+        onAddComment={onAddComment}
         onSelect={handleStepSelect}
         onExpand={handleExpand}
         onMeasure={range ? handleMeasure : undefined}

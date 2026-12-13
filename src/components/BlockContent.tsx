@@ -15,6 +15,7 @@ export interface BlockContentProps {
   highlightQuery?: string
   highlightPhrase?: boolean
   noteCount?: number
+  commentCount?: number
   onExpand?: () => void
   outputRef?: RefObject<HTMLPreElement | null>
   onOutputScroll?: () => void
@@ -71,6 +72,22 @@ function NoteBadge({ count }: { count: number }) {
   )
 }
 
+function CommentBadge({ count }: { count: number }) {
+  const label = count === 1 ? '1 комментарий у шага' : `${count} комментариев у шага`
+  return (
+    <span
+      className="comment-badge"
+      role="note"
+      tabIndex={0}
+      aria-label={label}
+      title={label}
+      data-testid="step-comment-badge"
+    >
+      <span aria-hidden="true">💬</span> {count}
+    </span>
+  )
+}
+
 export function BlockContent({
   event,
   conflict,
@@ -78,6 +95,7 @@ export function BlockContent({
   highlightQuery,
   highlightPhrase = false,
   noteCount = 0,
+  commentCount = 0,
   onExpand,
   outputRef,
   onOutputScroll,
@@ -96,6 +114,7 @@ export function BlockContent({
           <span className="bubble-label">{agent ? 'Задача' : 'Вы'}</span>
           {agent ? <span className="agent-badge">{agent}</span> : null}
           {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
+          {commentCount > 0 ? <CommentBadge count={commentCount} /> : null}
           {expand}
         </div>
         <p>{renderHighlighted(revealText(event.text, fraction), highlightQuery, highlightPhrase)}</p>
@@ -110,6 +129,7 @@ export function BlockContent({
           <span className="bubble-label">Агент</span>
           {agent ? <span className="agent-badge">{agent}</span> : null}
           {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
+          {commentCount > 0 ? <CommentBadge count={commentCount} /> : null}
           {expand}
         </div>
         <MarkdownBody
@@ -129,6 +149,7 @@ export function BlockContent({
           <span className="reasoning-label">размышление</span>
           {agent ? <span className="agent-badge">{agent}</span> : null}
           {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
+          {commentCount > 0 ? <CommentBadge count={commentCount} /> : null}
           {expand}
         </div>
         <p>{renderHighlighted(revealText(event.text, fraction), highlightQuery, highlightPhrase)}</p>
@@ -165,6 +186,7 @@ export function BlockContent({
           {conflict ? 'конфликт' : event.status}
         </span>
         {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
+        {commentCount > 0 ? <CommentBadge count={commentCount} /> : null}
         {expand}
       </div>
       {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
