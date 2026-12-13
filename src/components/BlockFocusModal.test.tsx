@@ -62,6 +62,140 @@ function renderModal(onClose = vi.fn()): void {
   })
 }
 
+interface NavHandlers {
+  onPrev?: () => void
+  onNext?: () => void
+  onTogglePlay?: () => void
+  canPrev?: boolean
+  canNext?: boolean
+  position?: { current: number; total: number }
+}
+
+function renderModalWithNav(handlers: NavHandlers = {}): void {
+  act(() => {
+    root.render(
+      <BlockFocusModal
+        event={toolEvent}
+        conflict={false}
+        onClose={vi.fn()}
+        position={handlers.position ?? { current: 2, total: 5 }}
+        canPrev={handlers.canPrev ?? true}
+        canNext={handlers.canNext ?? true}
+        onPrev={handlers.onPrev ?? vi.fn()}
+        onNext={handlers.onNext ?? vi.fn()}
+        onTogglePlay={handlers.onTogglePlay}
+      />,
+    )
+  })
+}
+
+function press(key: string, init: KeyboardEventInit = {}): void {
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }))
+  })
+}
+
+describe('BlockFocusModal navigation', () => {
+  it('shows the block position and navigates with buttons', () => {
+    const onPrev = vi.fn()
+    const onNext = vi.fn()
+    renderModalWithNav({ onPrev, onNext, position: { current: 2, total: 5 } })
+
+    expect(container.querySelector('[data-testid="block-focus-position"]')?.textContent).toBe(
+      '2/5',
+    )
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="block-focus-next"]')!.click()
+    })
+    expect(onNext).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="block-focus-prev"]')!.click()
+    })
+    expect(onPrev).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables navigation at the boundaries', () => {
+    renderModalWithNav({ canPrev: false, canNext: true })
+    expect(
+      container.querySelector<HTMLButtonElement>('[data-testid="block-focus-prev"]')?.disabled,
+    ).toBe(true)
+    expect(
+      container.querySelector<HTMLButtonElement>('[data-testid="block-focus-next"]')?.disabled,
+    ).toBe(false)
+  })
+
+  it('navigates with the arrow keys without closing', () => {
+    const onPrev = vi.fn()
+    const onNext = vi.fn()
+    renderModalWithNav({ onPrev, onNext })
+
+    press('ArrowRight')
+    expect(onNext).toHaveBeenCalledTimes(1)
+    press('ArrowLeft')
+    expect(onPrev).toHaveBeenCalledTimes(1)
+
+    expect(container.querySelector('[data-testid="block-focus-dialog"]')).not.toBeNull()
+  })
+
+  it('toggles playback with space', () => {
+    const onTogglePlay = vi.fn()
+    renderModalWithNav({ onTogglePlay })
+
+    press(' ', { code: 'Space' })
+    expect(onTogglePlay).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores navigation keys with modifier keys', () => {
+    const onNext = vi.fn()
+    const onTogglePlay = vi.fn()
+    renderModalWithNav({ onNext, onTogglePlay })
+
+    press('ArrowRight', { ctrlKey: true })
+    press(' ', { code: 'Space', metaKey: true })
+    expect(onNext).not.toHaveBeenCalled()
+    expect(onTogglePlay).not.toHaveBeenCalled()
+  })
+
+  it('does not hijack keys while typing a note', () => {
+    const onNext = vi.fn()
+    const onTogglePlay = vi.fn()
+    act(() => {
+      root.render(
+        <BlockFocusModal
+          event={toolEvent}
+          conflict={false}
+          notes={[NOTE]}
+          onSaveNote={vi.fn()}
+          onClose={vi.fn()}
+          position={{ current: 2, total: 5 }}
+          canPrev
+          canNext
+          onPrev={vi.fn()}
+          onNext={onNext}
+          onTogglePlay={onTogglePlay}
+        />,
+      )
+    })
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="note-add"]')!.click()
+    })
+    const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="note-input"]')!
+    textarea.focus()
+
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      textarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }),
+      )
+    })
+    expect(onNext).not.toHaveBeenCalled()
+    expect(onTogglePlay).not.toHaveBeenCalled()
+  })
+})
+
 describe('BlockFocusModal', () => {
   it('shows the full tool block with metadata and cell diff', () => {
     renderModal()
