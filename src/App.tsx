@@ -1269,10 +1269,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
             session={sessionWithNotes}
           />
         ) : null}
-        {sessionWithNotes && !shareMode ? (
+        {sessionWithNotes ? (
           <ShareSessionButton
             session={sessionWithNotes}
             stepCount={replay?.steps.length}
+            readOnly={shareMode}
           />
         ) : null}
         <div className="session-meta">

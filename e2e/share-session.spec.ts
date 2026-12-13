@@ -86,6 +86,9 @@ test('publishes from the UI and opens the session read-only in a new context', a
 
     // Режим только для чтения: нет desktop-действий.
     await expect(viewer.getByTestId('share-session')).toHaveCount(0)
+    await expect(viewer.getByTestId('share-dialog')).toHaveCount(0)
+    await expect(viewer.getByTestId('share-publish')).toHaveCount(0)
+    await expect(viewer.locator('.session-share')).toHaveCount(0)
     await expect(viewer.getByTestId('export-session')).toHaveCount(0)
     await expect(viewer.getByTestId('live-toggle')).toHaveCount(0)
     await expect(viewer.locator('.session-picker')).toHaveCount(0)
@@ -138,6 +141,9 @@ test('shows a separate screen for a revoked link', async ({ page }) => {
 
   await page.goto(created.url)
   await expect(page.getByTestId('share-viewer-not-found')).toContainText('Ссылка не найдена')
+  await expect(page.getByTestId('share-session')).toHaveCount(0)
+  await expect(page.getByTestId('share-dialog')).toHaveCount(0)
+  await expect(page.getByTestId('share-publish')).toHaveCount(0)
 })
 
 test('shows a separate screen for an expired link', async ({ page }) => {
@@ -164,6 +170,9 @@ test('shows a separate screen for an expired link', async ({ page }) => {
   await expect(page.getByTestId('share-viewer-expired')).toContainText(
     'Срок действия ссылки истёк',
   )
+  await expect(page.getByTestId('share-session')).toHaveCount(0)
+  await expect(page.getByTestId('share-dialog')).toHaveCount(0)
+  await expect(page.getByTestId('share-publish')).toHaveCount(0)
 })
 
 test('opens a published large session', async ({ page }) => {

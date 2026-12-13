@@ -46,6 +46,8 @@ export interface ShareDialogProps {
   client?: Partial<ShareDialogClient>
   storage?: { local?: Storage | null; session?: Storage | null }
   now?: () => number
+  /** Просмотр опубликованной сессии: диалог публикации недоступен. */
+  readOnly?: boolean
   onClose: () => void
   onPublished?: (record: ShareLinkRecord) => void
   onRevoked?: (id: string) => void
@@ -91,6 +93,7 @@ export function ShareDialog({
   client,
   storage,
   now = Date.now,
+  readOnly = false,
   onClose,
   onPublished,
   onRevoked,
@@ -323,6 +326,9 @@ export function ShareDialog({
       setHistoryError(errorMessage(cause))
     }
   }
+
+  // Просмотр опубликованной сессии: диалог и кнопка «Опубликовать» недоступны.
+  if (readOnly) return null
 
   return (
     <div className="share-overlay" data-testid="share-overlay">

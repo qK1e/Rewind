@@ -55,4 +55,14 @@ describe('ShareSessionButton', () => {
     act(() => element<HTMLButtonElement>('share-close').click())
     expect(container.querySelector('[data-testid="share-dialog"]')).toBeNull()
   })
+
+  it('не показывает кнопку и диалог в режиме только для чтения', () => {
+    act(() => {
+      root.render(<ShareSessionButton session={SESSION} stepCount={1} readOnly />)
+    })
+
+    expect(container.querySelector('[data-testid="share-session"]')).toBeNull()
+    expect(container.querySelector('[data-testid="share-dialog"]')).toBeNull()
+    expect(container.querySelector('.session-share')).toBeNull()
+  })
 })
