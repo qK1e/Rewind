@@ -69,7 +69,7 @@ test('keeps later dialogue blocks when jumping to an old block', async ({ page }
 
   await page.locator('.reasoning', { hasText: 'Нужно добавить проп' }).click()
   await expect(page.getByTestId('block-focus-dialog')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeHidden()
   await expect(page.getByTestId('step-position')).toHaveText(`${reasoningIndex + 1}/${steps.length}`)
   await expect(page.locator('.reasoning.is-active')).toContainText('Нужно добавить проп')
@@ -90,7 +90,7 @@ test('playback advances the retrospective cursor first and drags the current one
 
   await page.locator('.bubble.user', { hasText: 'Добавь в Counter' }).click()
   await expect(page.getByTestId('block-focus-dialog')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeHidden()
   await expect(page.getByTestId('step-position')).toHaveText(`${userIndex + 1}/${steps.length}`)
   await expect(page.getByTestId('scrubber')).toHaveValue(String(lastStep.startMs))

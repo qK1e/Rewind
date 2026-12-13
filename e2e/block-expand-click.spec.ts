@@ -44,7 +44,7 @@ test('opens an inactive block on click and jumps to its step', async ({ page }) 
   await expect(page.getByTestId('step-position')).toHaveText(`${userIndex + 1}/${steps.length}`)
   await expect(page.locator('.bubble.user.is-active')).toHaveCount(1)
 
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(dialog).toBeHidden()
 })
 
@@ -66,7 +66,7 @@ test('opens the active block on click without changing the position', async ({ p
   await expect(page.getByTestId('time-current')).toHaveText(activeTime ?? '')
   await expect(activeRow).toHaveAttribute('data-step-index', activeStep ?? '')
 
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(dialog).toBeHidden()
 })
 

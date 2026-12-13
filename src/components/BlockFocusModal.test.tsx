@@ -299,35 +299,37 @@ describe('BlockFocusModal', () => {
     expect(onAddComment).toHaveBeenCalledWith({ kind: 'step', eventId: 'tool-1' }, 'новый комментарий')
   })
 
-  it('closes from the close button, Escape and the backdrop', () => {
+  it('closes only from the close button', () => {
     const onClose = vi.fn()
     renderModal(onClose)
 
     const close = container.querySelector<HTMLButtonElement>('[data-testid="block-focus-close"]')
     act(() => close!.click())
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not close on Escape', () => {
+    const onClose = vi.fn()
+    renderModal(onClose)
 
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="block-focus-dialog"]')).not.toBeNull()
+  })
+
+  it('does not close on a backdrop click', () => {
+    const onClose = vi.fn()
+    renderModal(onClose)
 
     const overlay = container.querySelector<HTMLElement>('[data-testid="block-focus-overlay"]')
     act(() => {
       overlay!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    })
-    expect(onClose).toHaveBeenCalledTimes(3)
-  })
-
-  it('does not close when the click starts inside the dialog', () => {
-    const onClose = vi.fn()
-    renderModal(onClose)
-
-    const dialog = container.querySelector<HTMLElement>('[data-testid="block-focus-dialog"]')
-    act(() => {
-      dialog!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      overlay!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(onClose).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="block-focus-dialog"]')).not.toBeNull()
   })
 
   it('keeps focus inside the dialog while tabbing', () => {

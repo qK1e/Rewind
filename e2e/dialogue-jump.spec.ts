@@ -58,14 +58,14 @@ test('jumps to a step when an inactive dialogue block is clicked', async ({ page
   await expect(page.getByTestId('step-position')).toHaveText(stepLabel(reasoningIndex))
   await expect(page.locator('.reasoning.is-active')).toContainText('Нужно добавить проп')
   await expect(page.getByTestId('play-toggle')).toHaveText('▶')
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeHidden()
 
   const activeTime = await page.getByTestId('time-current').textContent()
   await page.locator('.reasoning.is-active').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeVisible()
   await expect(page.getByTestId('time-current')).toHaveText(activeTime ?? '')
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeHidden()
 
   await seek(page, steps[lastIndex].startMs)
@@ -73,7 +73,7 @@ test('jumps to a step when an inactive dialogue block is clicked', async ({ page
   await expect(page.getByTestId('block-focus-dialog')).toBeVisible()
   await expect(page.getByTestId('step-position')).toHaveText(stepLabel(bashIndex))
   await expect(page.locator('.tool-card.is-active')).toContainText('npm test -- --run')
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeHidden()
 
   await seek(page, steps[lastIndex].startMs)
@@ -81,7 +81,7 @@ test('jumps to a step when an inactive dialogue block is clicked', async ({ page
   await expect(page.getByTestId('block-focus-dialog')).toBeVisible()
   await expect(page.getByTestId('step-position')).toHaveText(stepLabel(userIndex))
   await expect(page.locator('.bubble.user.is-active')).toContainText('Добавь в Counter')
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeHidden()
 })
 
@@ -105,7 +105,7 @@ test('keeps scroll position when clicking an old block after scrolling up', asyn
   await expect(oldBlock).toBeVisible()
   await oldBlock.click()
   await expect(page.getByTestId('block-focus-dialog')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeHidden()
   await expect(page.getByTestId('step-position')).toHaveText(stepLabel(userIndex))
   await expect(page.locator('.bubble.user.is-active')).toBeVisible()
@@ -136,7 +136,7 @@ test('keeps a clicked block visible and resumes following after manual scroll', 
 
   await page.locator('.bubble.user', { hasText: 'Отлично. Добавь ещё aria-label' }).click()
   await expect(page.getByTestId('block-focus-dialog')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(page.getByTestId('block-focus-dialog')).toBeHidden()
   await expect(page.getByTestId('step-position')).toHaveText(stepLabel(secondUserIndex))
   await expect(page.getByTestId('play-toggle')).toHaveText('▶')

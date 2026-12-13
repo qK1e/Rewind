@@ -79,13 +79,11 @@ export function BlockFocusModal({
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
-  const onCloseRef = useRef(onClose)
   const onPrevRef = useRef(onPrev)
   const onNextRef = useRef(onNext)
   const onTogglePlayRef = useRef(onTogglePlay)
 
   useEffect(() => {
-    onCloseRef.current = onClose
     onPrevRef.current = onPrev
     onNextRef.current = onNext
     onTogglePlayRef.current = onTogglePlay
@@ -97,12 +95,6 @@ export function BlockFocusModal({
     closeRef.current?.focus()
 
     const handleKeyDown = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === 'Escape') {
-        keyEvent.preventDefault()
-        onCloseRef.current()
-        return
-      }
-
       if (
         keyEvent.key === 'ArrowLeft' ||
         keyEvent.key === 'ArrowRight' ||
@@ -196,13 +188,7 @@ export function BlockFocusModal({
   const positionLabel = position ? `${position.current}/${position.total}` : '–/–'
 
   return (
-    <div
-      className="block-focus-overlay"
-      onMouseDown={(mouseEvent) => {
-        if (mouseEvent.target === mouseEvent.currentTarget) onClose()
-      }}
-      data-testid="block-focus-overlay"
-    >
+    <div className="block-focus-overlay" data-testid="block-focus-overlay">
       <div
         ref={dialogRef}
         className="block-focus-dialog"
