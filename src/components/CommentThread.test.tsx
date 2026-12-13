@@ -100,6 +100,48 @@ describe('CommentThread', () => {
     ).toBe('важный текст')
   })
 
+  it('показывает поле имени и сообщает об изменении', () => {
+    const onAuthorChange = vi.fn()
+    act(() => {
+      root.render(
+        <CommentThread
+          comments={[]}
+          target={TARGET}
+          canComment
+          author=""
+          onAuthorChange={onAuthorChange}
+          onAdd={vi.fn()}
+        />,
+      )
+    })
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="comment-add"]')!.click()
+    })
+
+    const input = container.querySelector<HTMLInputElement>('[data-testid="comment-author-input"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    act(() => {
+      setter?.call(input, 'Анна')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(onAuthorChange).toHaveBeenCalledWith('Анна')
+  })
+
+  it('без обработчика имени не показывает поле и подписывает комментарий', () => {
+    act(() => {
+      root.render(
+        <CommentThread
+          comments={[{ ...COMMENT, author: 'Анна' }]}
+          target={TARGET}
+          canComment
+          onAdd={vi.fn()}
+        />,
+      )
+    })
+    expect(container.querySelector('[data-testid="comment-author-input"]')).toBeNull()
+    expect(container.querySelector('[data-testid="comment-author"]')?.textContent).toContain('Анна')
+  })
+
   it('блокирует добавление при достигнутом лимите', () => {
     act(() => {
       root.render(

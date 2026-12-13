@@ -42,6 +42,8 @@ interface ChatPanelProps {
   comments?: readonly Comment[]
   canComment?: boolean
   commentLimitReached?: boolean
+  commentAuthor?: string
+  onCommentAuthorChange?: (value: string) => void
   onAddComment?: (target: NoteTarget, text: string) => Promise<unknown>
   onStepSelect: (index: number) => void
   onNavigateStep?: (index: number) => boolean
@@ -78,6 +80,8 @@ export function ChatPanel({
   comments,
   canComment = false,
   commentLimitReached = false,
+  commentAuthor,
+  onCommentAuthorChange,
   onAddComment,
   onStepSelect,
   onNavigateStep,
@@ -441,6 +445,8 @@ export function ChatPanel({
         comments={comments}
         canComment={canComment}
         commentLimitReached={commentLimitReached}
+        commentAuthor={commentAuthor}
+        onCommentAuthorChange={onCommentAuthorChange}
         onAddComment={onAddComment}
         onSelect={handleStepSelect}
         onExpand={handleExpand}

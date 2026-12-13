@@ -3321,6 +3321,35 @@
   background: #0b0f16;
 }
 
+.comment-author-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.comment-author-label {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.comment-author-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: #11161f;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+}
+
+.comment-author-input:focus {
+  outline: none;
+  border-color: rgba(88, 166, 255, 0.6);
+}
+
 .comment-input {
   width: 100%;
   resize: vertical;

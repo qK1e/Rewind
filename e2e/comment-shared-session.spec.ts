@@ -43,13 +43,15 @@ test('получатель открывает ссылку и оставляет
     await expect(viewer.getByTestId('comments-count')).toHaveText('0')
     await expect(viewer.getByTestId('comments-toggle')).toBeVisible()
 
-    // Комментарий к шагу.
+    // Комментарий к шагу с необязательным именем.
     await viewer.getByTestId('step-comment-thread').first().getByTestId('comment-add').click()
+    await viewer.getByTestId('comment-author-input').first().fill('Тестировщик')
     await viewer.getByTestId('comment-input').first().fill('Проверить первый шаг')
     await viewer.getByTestId('comment-save').first().click()
     await expect(viewer.getByTestId('comments-count')).toHaveText('1')
     await expect(viewer.getByTestId('step-comment-badge').first()).toContainText('1')
     await expect(viewer.getByText('Проверить первый шаг')).toBeVisible()
+    await expect(viewer.getByTestId('comment-author').first()).toContainText('Тестировщик')
 
     // Заметки автора остаются только для чтения, комментарий не становится заметкой.
     await expect(viewer.getByTestId('note-add')).toHaveCount(0)

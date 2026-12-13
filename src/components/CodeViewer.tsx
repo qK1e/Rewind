@@ -39,6 +39,8 @@ interface CodeViewerProps {
   changeComments?: readonly Comment[]
   canComment?: boolean
   commentLimitReached?: boolean
+  commentAuthor?: string
+  onCommentAuthorChange?: (value: string) => void
   onAddChangeComment?: (text: string) => Promise<unknown>
 }
 
@@ -68,6 +70,8 @@ export function CodeViewer({
   changeComments,
   canComment = false,
   commentLimitReached = false,
+  commentAuthor,
+  onCommentAuthorChange,
   onAddChangeComment,
 }: CodeViewerProps) {
   const [changeEditorOpen, setChangeEditorOpen] = useState(false)
@@ -168,6 +172,8 @@ export function CodeViewer({
             canComment={canComment}
             limitReached={commentLimitReached}
             addLabel="Комментарий к изменению"
+            author={commentAuthor}
+            onAuthorChange={onCommentAuthorChange}
             testId="change-comment-thread"
             onAdd={
               onAddChangeComment

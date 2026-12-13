@@ -25,6 +25,8 @@ export interface ChatRowProps {
   comments?: readonly Comment[]
   canComment?: boolean
   commentLimitReached?: boolean
+  commentAuthor?: string
+  onCommentAuthorChange?: (value: string) => void
   onAddComment?: (target: NoteTarget, text: string) => Promise<unknown>
   onSelect: (index: number) => void
   onExpand?: (event: SessionEvent, conflict: boolean) => void
@@ -50,6 +52,8 @@ export const ChatRow = memo(function ChatRow({
   comments,
   canComment = false,
   commentLimitReached = false,
+  commentAuthor,
+  onCommentAuthorChange,
   onAddComment,
   onSelect,
   onExpand,
@@ -107,6 +111,8 @@ export const ChatRow = memo(function ChatRow({
         target={{ kind: 'step', eventId: event.id }}
         canComment={canComment}
         limitReached={commentLimitReached}
+        author={commentAuthor}
+        onAuthorChange={onCommentAuthorChange}
         testId="step-comment-thread"
         onAdd={onAddComment}
       />

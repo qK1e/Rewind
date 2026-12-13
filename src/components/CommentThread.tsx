@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MAX_COMMENT_TEXT_LENGTH } from '../core/comments/comments'
+import { MAX_COMMENT_AUTHOR_LENGTH, MAX_COMMENT_TEXT_LENGTH } from '../core/comments/comments'
 import { ShareError } from '../core/share/client'
 import type { Comment, NoteTarget } from '../core/model'
 
@@ -11,6 +11,9 @@ export interface CommentThreadProps {
   limitReached?: boolean
   addLabel?: string
   testId?: string
+  /** Необязательное имя комментатора, общее для редактора просмотра. */
+  author?: string
+  onAuthorChange?: (value: string) => void
   onAdd?: (target: NoteTarget, text: string) => Promise<unknown>
 }
 
@@ -40,6 +43,8 @@ export function CommentThread({
   limitReached = false,
   addLabel = 'Комментарий',
   testId = 'comment-thread',
+  author,
+  onAuthorChange,
   onAdd,
 }: CommentThreadProps) {
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -83,6 +88,20 @@ export function CommentThread({
       {canWrite ? (
         draft ? (
           <div className="comment-editor">
+            {onAuthorChange ? (
+              <label className="comment-author-field">
+                <span className="comment-author-label">Ваше имя (необязательно)</span>
+                <input
+                  type="text"
+                  className="comment-author-input"
+                  value={author ?? ''}
+                  maxLength={MAX_COMMENT_AUTHOR_LENGTH}
+                  placeholder="Анонимно"
+                  onChange={(event) => onAuthorChange(event.target.value)}
+                  data-testid="comment-author-input"
+                />
+              </label>
+            ) : null}
             <textarea
               className="comment-input"
               value={draft.text}

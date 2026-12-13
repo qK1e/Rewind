@@ -200,6 +200,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const [notes, setNotes] = useState<Note[]>([])
   const [notesOpen, setNotesOpen] = useState(false)
   const [commentsOpen, setCommentsOpen] = useState(false)
+  const [commentAuthor, setCommentAuthor] = useState('')
   const [notesStorageError, setNotesStorageError] = useState<string | null>(null)
   const notesRef = useRef<Note[]>([])
   const notesSessionRef = useRef<SessionMeta | null>(null)
@@ -960,15 +961,20 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const commentLimitReached = comments.length >= MAX_COMMENTS_PER_SHARE
   const addSharedComment = sharedComments.addComment
   const handleAddComment = useCallback(
-    (target: NoteTarget, text: string) => addSharedComment(target, text),
-    [addSharedComment],
+    (target: NoteTarget, text: string) =>
+      addSharedComment(target, text, commentAuthor.trim() || undefined),
+    [addSharedComment, commentAuthor],
   )
   const handleAddChangeComment = useCallback(
     (text: string) => {
       if (!activeEventId || !displayPath) return Promise.resolve()
-      return addSharedComment({ kind: 'change', eventId: activeEventId, path: displayPath }, text)
+      return addSharedComment(
+        { kind: 'change', eventId: activeEventId, path: displayPath },
+        text,
+        commentAuthor.trim() || undefined,
+      )
     },
-    [addSharedComment, activeEventId, displayPath],
+    [addSharedComment, activeEventId, displayPath, commentAuthor],
   )
   const sessionWithNotes = useMemo(() => {
     if (!player.session) return null
@@ -1578,6 +1584,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
           comments={shareMode ? comments : undefined}
           canComment={shareMode}
           commentLimitReached={commentLimitReached}
+          commentAuthor={commentAuthor}
+          onCommentAuthorChange={setCommentAuthor}
           onAddComment={handleAddComment}
         />
 
@@ -1616,6 +1624,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
             changeComments={activeChangeComments}
             canComment={shareMode}
             commentLimitReached={commentLimitReached}
+            commentAuthor={commentAuthor}
+            onCommentAuthorChange={setCommentAuthor}
             onAddChangeComment={handleAddChangeComment}
             history={
               <FileHistoryControls
