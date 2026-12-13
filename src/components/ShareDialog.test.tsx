@@ -49,14 +49,16 @@ const SESSION: Session = {
   ],
 }
 
-const FUTURE_EXPIRES_AT = new Date(Date.now() + 7 * 24 * 60 * 60 * 1_000).toISOString()
-
 const RESULT = {
   id: 'a'.repeat(22),
   url: `https://share.example/s/${'a'.repeat(22)}`,
-  expiresAt: FUTURE_EXPIRES_AT,
+  expiresAt: '2026-12-09T00:00:00.000Z',
   deleteToken: 'b'.repeat(43),
 }
+
+// Часы диалога зафиксированы раньше `expiresAt`, чтобы история ссылок не
+// зависела от текущей даты на машине.
+const NOW = Date.parse('2026-12-02T00:00:00.000Z')
 
 let container: HTMLDivElement
 let root: Root
@@ -90,6 +92,7 @@ function render(
     initialBaseUrl?: string
     payloadBytes?: number
     session?: Session
+    readOnly?: boolean
   } = {},
 ): ShareDialogClient {
   const api = overrides.client ?? client()
@@ -101,6 +104,8 @@ function render(
         storage={{ local, session }}
         initialBaseUrl={overrides.initialBaseUrl ?? 'https://share.example'}
         payloadBytes={overrides.payloadBytes}
+        readOnly={overrides.readOnly}
+        now={() => NOW}
         onClose={onClose}
       />,
     )
@@ -183,8 +188,8 @@ describe('ShareDialog', () => {
       }),
     )
     expect(element<HTMLInputElement>('share-link').value).toBe(RESULT.url)
-    expect(element('share-expiry').textContent).toContain('действует до')
-    expect(loadShareLinks(local, Date.now())).toHaveLength(1)
+    expect(element('share-expiry').textContent).toContain('2026')
+    expect(loadShareLinks(local, NOW)).toHaveLength(1)
 
     act(() => element<HTMLButtonElement>('share-copy').click())
     await flush()
@@ -207,7 +212,7 @@ describe('ShareDialog', () => {
       deleteToken: RESULT.deleteToken,
     })
     expect(optional('share-revoked')).not.toBeNull()
-    expect(loadShareLinks(local, Date.now())).toHaveLength(0)
+    expect(loadShareLinks(local, NOW)).toHaveLength(0)
   })
 
   it('показывает ошибку сервера и позволяет повторить', async () => {
@@ -284,9 +289,10 @@ describe('ShareDialog', () => {
       {
         ...RESULT,
         title: 'Старая сессия',
-        createdAt: Date.now(),
+        createdAt: NOW,
       },
       local,
+      NOW,
     )
     render({ client: client({ revoke }) })
     await flush()
@@ -307,5 +313,14 @@ describe('ShareDialog', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('в режиме только для чтения не показывает диалог и кнопку «Опубликовать»', async () => {
+    render({ readOnly: true })
+    await flush()
+
+    expect(optional('share-overlay')).toBeNull()
+    expect(optional('share-dialog')).toBeNull()
+    expect(optional('share-publish')).toBeNull()
   })
 })

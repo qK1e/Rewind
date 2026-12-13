@@ -1,9 +1,10 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { RefObject } from 'react'
 import type { SessionEvent } from '../core/model'
 import { revealText } from '../core/engine/typing'
 import { highlightSegments } from '../core/search/sessionSearch'
+import { copyCodeText } from '../lib/clipboard'
 import { buildUnifiedDiff } from '../lib/diff'
 import { describeTool } from '../lib/toolInfo'
 import { MarkdownBody } from './MarkdownBody'
@@ -85,6 +86,45 @@ function CommentBadge({ count }: { count: number }) {
     >
       <span aria-hidden="true">💬</span> {count}
     </span>
+  )
+}
+
+/** Кнопка копирования команды/цели tool-вызова для шапки карточки. */
+function ToolCopyButton({ target }: { target: string }) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  const copy = () => {
+    void copyCodeText(target).then((ok) => {
+      if (!ok) return
+      setCopied(true)
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setCopied(false), 1600)
+    })
+  }
+
+  const label = copied ? 'Скопировано' : 'Скопировать команду'
+
+  return (
+    <button
+      type="button"
+      className={`tool-copy${copied ? ' is-copied' : ''}`}
+      onClick={(clickEvent) => {
+        clickEvent.stopPropagation()
+        copy()
+      }}
+      aria-label={label}
+      title={label}
+      data-testid="tool-copy"
+    >
+      <span aria-hidden="true">{copied ? '✓' : '⧉'}</span>
+    </button>
   )
 }
 
@@ -179,16 +219,21 @@ export function BlockContent({
       <div className="tool-head">
         <span className="tool-label">{info.label}</span>
         {agent ? <span className="agent-badge">{agent}</span> : null}
-        <span className="tool-target" title={info.target}>
-          {info.target}
-        </span>
         <span className={`status ${event.status}${conflict ? ' conflict' : ''}`}>
           {conflict ? 'конфликт' : event.status}
         </span>
         {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
         {commentCount > 0 ? <CommentBadge count={commentCount} /> : null}
-        {expand}
+        <span className="tool-actions">
+          {info.target ? <ToolCopyButton target={info.target} /> : null}
+          {expand}
+        </span>
       </div>
+      {info.target ? (
+        <code className="tool-target" title={info.target} data-testid="tool-target">
+          {info.target}
+        </code>
+      ) : null}
       {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
       {cellDiff ? (
         <pre className="tool-output tool-cell-diff">

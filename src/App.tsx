@@ -711,6 +711,13 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const previousStep =
     !focusMode && replay ? adjacentStepIndex(replay.steps, activeIndex, -1) : null
   const nextStep = !focusMode && replay ? adjacentStepIndex(replay.steps, activeIndex, 1) : null
+  // Конец таймлайна: воспроизведение завершено и стоит на паузе. В этом
+  // состоянии пробел и ▶ не перезапускают сессию — это доступно только через ↺.
+  const playbackEnded =
+    Boolean(replay) &&
+    player.totalMs > 0 &&
+    !player.playing &&
+    player.frontierTime >= player.totalMs
   const focusSegmentIndex = focusPoint?.segmentIndex ?? -1
   const canPrevStep = focusMode ? focusSegmentIndex > 0 : previousStep !== null
   const canNextStep = focusMode
@@ -1116,6 +1123,27 @@ function App({ shareId = null }: { shareId?: string | null }) {
     [replay, focusMode, focusTimeline, pause, seekStep, bumpStepJump],
   )
 
+  const navigateStepTo = useCallback(
+    (index: number): boolean => {
+      if (!replay) return false
+      if (focusMode) {
+        const target = focusStartOf(focusTimeline, index)
+        if (target === null) return false
+        pause()
+        seekStep(target)
+        bumpStepJump()
+        return true
+      }
+      const step = replay.steps[index]
+      if (!step) return false
+      pause()
+      seekStep(step.startMs)
+      bumpStepJump()
+      return true
+    },
+    [replay, focusMode, focusTimeline, pause, seekStep, bumpStepJump],
+  )
+
   const toggleFocusEdits = useCallback(() => {
     if (!replay || !hasEdits) return
     pause()
@@ -1307,10 +1335,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
             session={sessionWithNotes}
           />
         ) : null}
-        {sessionWithNotes && !shareMode ? (
+        {sessionWithNotes ? (
           <ShareSessionButton
             session={sessionWithNotes}
             stepCount={replay?.steps.length}
+            readOnly={shareMode}
           />
         ) : null}
         <div className="session-meta">
@@ -1427,6 +1456,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
         frontierTime={player.frontierTime}
         totalMs={player.totalMs}
         playing={player.playing}
+        ended={playbackEnded}
         speed={player.speed}
         disabled={!replay}
         stepPosition={stepPosition}
@@ -1532,6 +1562,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
           highlightQuery={searchHighlight}
           highlightPhrase={searchExact}
           onStepSelect={selectStep}
+          onNavigateStep={navigateStepTo}
+          onTogglePlay={player.toggle}
           onPause={player.pause}
           onPlay={player.play}
           stepJumpToken={stepJumpToken}
