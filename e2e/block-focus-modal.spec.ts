@@ -54,7 +54,7 @@ test('opens a block during playback and resumes after closing', async ({ page })
   await expect(playToggle).toHaveText('▶')
   await expect(activeRow).toHaveAttribute('data-step-index', activeStep ?? '')
 
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(dialog).toBeHidden()
   await expect(playToggle).toHaveText('❚❚')
 })
@@ -90,7 +90,7 @@ test('navigates between blocks inside the enlarged window', async ({ page }) => 
   await page.keyboard.press('ArrowLeft')
   await expect(position).toHaveText(`2/${stepCount}`)
 
-  await page.keyboard.press('Escape')
+  await page.getByTestId('block-focus-close').click()
   await expect(dialog).toBeHidden()
   // Последний показанный в окне блок остаётся выбранным.
   await expect(page.getByTestId('step-position')).toHaveText(`2/${stepCount}`)
@@ -120,4 +120,34 @@ test('plays the current block from the enlarged window in step mode', async ({ p
   await expect(playToggle).toHaveText('▶')
   await expect(page.getByTestId('step-position')).toHaveText(`${writeIndex + 1}/${stepCount}`)
   await expect(page.getByTestId('block-focus-dialog')).toBeVisible()
+})
+
+test('closes only with the close button, not with Escape or a backdrop click', async ({
+  page,
+}) => {
+  await page.goto('/?demo=1')
+  await expect(page.getByTestId('session-title')).toContainText('Demo', { timeout: 20_000 })
+
+  const playToggle = page.getByTestId('play-toggle')
+  await playToggle.click()
+  await expect(playToggle).toHaveText('▶')
+  await seek(page, writeStep.startMs)
+
+  const activeRow = page
+    .locator('.bubble.is-active, .tool-card.is-active, .reasoning.is-active')
+    .first()
+  await activeRow.getByTestId('block-expand').click()
+
+  const dialog = page.getByTestId('block-focus-dialog')
+  await expect(dialog).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+
+  // Клик по затемнённому фону в углу окна не закрывает его.
+  await page.getByTestId('block-focus-overlay').click({ position: { x: 4, y: 4 } })
+  await expect(dialog).toBeVisible()
+
+  await page.getByTestId('block-focus-close').click()
+  await expect(dialog).toBeHidden()
 })

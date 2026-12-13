@@ -105,6 +105,46 @@ describe('ChatPanel block focus', () => {
     expect(onPlay).not.toHaveBeenCalled()
     expect(onSelect).not.toHaveBeenCalled()
   })
+
+  it('opens the block and selects the step when an inactive block is clicked', () => {
+    const onPause = vi.fn()
+    const onPlay = vi.fn()
+    const onSelect = vi.fn()
+    renderPanel(true, onPause, onPlay, onSelect)
+
+    const inactive = container.querySelector<HTMLDivElement>('.bubble.assistant')
+    expect(inactive).not.toBeNull()
+    act(() => {
+      inactive!.click()
+    })
+
+    expect(onSelect).toHaveBeenCalledWith(1)
+    expect(onPause).toHaveBeenCalledTimes(1)
+
+    const dialog = container.querySelector('[data-testid="block-focus-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.textContent).toContain('Ответ агента')
+  })
+
+  it('opens the active block on click without selecting the step', () => {
+    const onPause = vi.fn()
+    const onPlay = vi.fn()
+    const onSelect = vi.fn()
+    renderPanel(false, onPause, onPlay, onSelect)
+
+    const active = container.querySelector<HTMLDivElement>('.bubble.user.is-active')
+    expect(active).not.toBeNull()
+    act(() => {
+      active!.click()
+    })
+
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onPause).not.toHaveBeenCalled()
+
+    const dialog = container.querySelector('[data-testid="block-focus-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.textContent).toContain(longText)
+  })
 })
 
 function NavigationHarness({ onTogglePlay }: { onTogglePlay: () => void }) {

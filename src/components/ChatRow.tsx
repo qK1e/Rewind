@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef } from 'react'
-import type { RefObject } from 'react'
+import type { MouseEvent, RefObject } from 'react'
 import type { Comment, Note, NoteTarget, SessionEvent } from '../core/model'
 import { stepComments } from '../core/comments/comments'
 import { stepNotes } from '../core/notes/notes'
@@ -35,6 +35,16 @@ export interface ChatRowProps {
   onOutputScroll?: () => void
 }
 
+/** Вложенные действия, клик по которым выполняет своё действие, а не разворот блока. */
+const INTERACTIVE_SELECTOR =
+  'a, button, input, select, textarea, [contenteditable="true"], [data-no-expand]'
+
+function hasTextSelection(): boolean {
+  if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return false
+  const selection = window.getSelection()
+  return Boolean(selection && selection.toString().trim().length > 0)
+}
+
 export const ChatRow = memo(function ChatRow({
   index,
   measureIndex,
@@ -62,6 +72,21 @@ export const ChatRow = memo(function ChatRow({
   onOutputScroll,
 }: ChatRowProps) {
   const rowRef = useRef<HTMLDivElement>(null)
+  const hadSelectionRef = useRef(false)
+
+  const rememberSelection = () => {
+    hadSelectionRef.current = hasTextSelection()
+  }
+
+  const handleRowClick = (clickEvent: MouseEvent<HTMLDivElement>) => {
+    const hadSelection = hadSelectionRef.current
+    hadSelectionRef.current = false
+    if (hadSelection || hasTextSelection()) return
+    const target = clickEvent.target
+    if (target instanceof Element && target.closest(INTERACTIVE_SELECTOR)) return
+    if (!isActive) onSelect(index)
+    onExpand?.(event, conflict)
+  }
 
   useLayoutEffect(() => {
     if (!onMeasure) return
@@ -86,9 +111,9 @@ export const ChatRow = memo(function ChatRow({
   const clickableClass = isActive ? '' : ' is-clickable'
   const activeClass = isActive ? ' is-active' : ''
   const subagentClass = agent ? ' is-subagent' : ''
-  const baseClass = `${activeClass}${clickableClass}${subagentClass}`
-  const selectStep = isActive ? undefined : () => onSelect(index)
-  const selectTitle = isActive ? undefined : 'Перейти к шагу'
+  const expandableClass = onExpand ? ' is-expandable' : ''
+  const baseClass = `${activeClass}${clickableClass}${subagentClass}${expandableClass}`
+  const rowTitle = isActive ? 'Развернуть блок' : 'Перейти к шагу и развернуть'
   const expand = onExpand ? () => onExpand(event, conflict) : undefined
   const rowNotes = notes ? stepNotes(notes, event.id) : []
   const noteThread =
@@ -124,8 +149,9 @@ export const ChatRow = memo(function ChatRow({
       <div
         ref={rowRef}
         className={`bubble user${baseClass}`}
-        onClick={selectStep}
-        title={selectTitle}
+        onClick={handleRowClick}
+        onMouseDown={rememberSelection}
+        title={rowTitle}
         data-step-index={index}
       >
         <BlockContent
@@ -149,8 +175,9 @@ export const ChatRow = memo(function ChatRow({
       <div
         ref={rowRef}
         className={`bubble assistant${baseClass}`}
-        onClick={selectStep}
-        title={selectTitle}
+        onClick={handleRowClick}
+        onMouseDown={rememberSelection}
+        title={rowTitle}
         data-step-index={index}
       >
         <BlockContent
@@ -174,8 +201,9 @@ export const ChatRow = memo(function ChatRow({
       <div
         ref={rowRef}
         className={`reasoning${baseClass}`}
-        onClick={selectStep}
-        title={selectTitle}
+        onClick={handleRowClick}
+        onMouseDown={rememberSelection}
+        title={rowTitle}
         data-step-index={index}
       >
         <BlockContent
@@ -198,8 +226,9 @@ export const ChatRow = memo(function ChatRow({
     <div
       ref={rowRef}
       className={`tool-card${baseClass}`}
-      onClick={selectStep}
-      title={selectTitle}
+      onClick={handleRowClick}
+      onMouseDown={rememberSelection}
+      title={rowTitle}
       data-step-index={index}
     >
       <BlockContent
