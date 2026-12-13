@@ -105,7 +105,7 @@ import {
 } from './core/notes/notes'
 import { readSessionNotes, writeSessionNotes } from './lib/notesStorage'
 import { bundledChangelog } from './lib/changelog'
-import { sessionKey, sessionSourceLabel } from './lib/sessionList'
+import { sessionKey, sessionModelLabel, sessionSourceLabel } from './lib/sessionList'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
 
 const TerminalPanel = lazy(() =>
@@ -1300,6 +1300,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
               </span>
               <span className="session-source">
                 {sessionSourceLabel(player.session)}
+                {player.session.model ? ` · ${sessionModelLabel(player.session)}` : ''}
                 {player.session.directory ? ` · ${player.session.directory}` : ''}
               </span>
               {shareMode && shareExpiresAt ? (

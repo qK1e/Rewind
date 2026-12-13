@@ -7,6 +7,7 @@ import {
   type FileDeltaKind,
   type Session,
   type SessionEvent,
+  type SessionModel,
   type ToolCall,
   type ToolPatch,
   type ToolStatus,
@@ -247,6 +248,26 @@ function isV2(raw: OpencodeRawSession): boolean {
   return raw.schema === 'v2'
 }
 
+/**
+ * Модель сессии v2 из последнего ассистентского сообщения, где она указана.
+ * opencode хранит модель в `session_message.data.model` (`{ id, providerID }`),
+ * а не в `session_v2`; при нескольких моделях берётся последняя использованная.
+ */
+function modelFromMessages(raw: OpencodeRawSession): SessionModel | undefined {
+  let model: SessionModel | undefined
+  for (const message of raw.messages) {
+    if (message.type !== 'assistant') continue
+    const data = messageData(message)
+    const value = data.model
+    if (!isRecord(value)) continue
+    const id = asOptionalString(value.id)
+    if (!id) continue
+    const provider = asOptionalString(value.providerID)
+    model = provider ? { id, provider } : { id }
+  }
+  return model
+}
+
 function sortParts(parts: OpencodeRawPart[]): OpencodeRawPart[] {
   return [...parts].sort(
     (a, b) => a.time_created - b.time_created || a.id.localeCompare(b.id),
@@ -359,6 +380,7 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
     firstUser && firstUser.kind === 'user_message'
       ? firstUser.text.split('\n')[0].slice(0, 80)
       : 'Untitled session'
+  const model = modelFromMessages(raw)
 
   return {
     version: SESSION_FORMAT_VERSION,
@@ -369,6 +391,7 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
     createdAt: raw.session.time_created,
     updatedAt: raw.session.time_updated,
     events,
+    ...(model ? { model } : {}),
   }
 }
 

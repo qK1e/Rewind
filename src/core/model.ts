@@ -16,6 +16,17 @@ export interface SessionAgent {
   role?: string
 }
 
+/**
+ * Модель, которой выполнялась сессия. Идентификатор хранится в формате
+ * источника (например, `deepseek/deepseek-v4.1-flash`), провайдер — как его
+ * называет источник (например, `openrouter`). Поля необязательны: источник
+ * может не сообщать модель, и тогда `model` отсутствует.
+ */
+export interface SessionModel {
+  id: string
+  provider?: string
+}
+
 export interface SessionMeta {
   id: string
   source: SessionSource
@@ -27,6 +38,7 @@ export interface SessionMeta {
   threadId?: string
   threadSource?: string
   agent?: SessionAgent
+  model?: SessionModel
 }
 
 export type FileDeltaKind = 'create' | 'modify' | 'delete'
@@ -155,6 +167,15 @@ export function asString(value: unknown, fallback = ''): string {
 
 export function asOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
+}
+
+/** Читает модель сессии из нормализованного `session.v1` (импорт и экспорт). */
+export function asSessionModel(value: unknown): SessionModel | undefined {
+  if (!isRecord(value)) return undefined
+  const id = asOptionalString(value.id)
+  if (!id) return undefined
+  const provider = asOptionalString(value.provider)
+  return provider ? { id, provider } : { id }
 }
 
 export function asNotebookEditMode(value: unknown): NotebookEditMode {

@@ -693,3 +693,33 @@ describe('v2 metadata.files patches', () => {
     expect(step.event.patchChanges?.[0].path).toBe('C:/work/project/src/a.ts')
   })
 })
+
+describe('session model', () => {
+  it('reads the model of the last assistant message in a v2 session', () => {
+    const raw = opencodeV2Raw()
+    raw.messages[1] = {
+      ...raw.messages[1],
+      data: {
+        ...(isRecord(raw.messages[1].data) ? raw.messages[1].data : {}),
+        model: { id: 'openai/gpt-6.2-sol', providerID: 'openrouter', variant: 'default' },
+      },
+    }
+    raw.messages[2] = {
+      ...raw.messages[2],
+      data: {
+        ...(isRecord(raw.messages[2].data) ? raw.messages[2].data : {}),
+        model: { id: 'deepseek/deepseek-v4.1-flash', providerID: 'devhands' },
+      },
+    }
+
+    const session = parseOpencodeSession(raw)
+    expect(session.model).toEqual({
+      id: 'deepseek/deepseek-v4.1-flash',
+      provider: 'devhands',
+    })
+  })
+
+  it('leaves the model undefined when no assistant message has one', () => {
+    expect(parseOpencodeSession(opencodeV2Raw()).model).toBeUndefined()
+  })
+})

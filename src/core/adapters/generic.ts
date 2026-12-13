@@ -2,6 +2,7 @@ import {
   asNotebookEditMode,
   asNumber,
   asOptionalString,
+  asSessionModel,
   asString,
   isRecord,
   SESSION_FORMAT_VERSION,
@@ -215,6 +216,7 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
       : 'Imported session'
   const fsDeltas = coerceFsDeltas(record.fsDeltas)
   const notes = coerceNotes(record.notes)
+  const model = asSessionModel(record.model)
   const reconstruction =
     isRecord(record.reconstruction) && record.reconstruction.status === 'unavailable'
       ? {
@@ -232,6 +234,7 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
     createdAt: typeof record.createdAt === 'number' ? record.createdAt : events[0]?.ts,
     updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : events.at(-1)?.ts,
     events,
+    ...(model ? { model } : {}),
     ...(fsDeltas.length > 0 ? { fsDeltas } : {}),
     ...(notes.length > 0 ? { notes } : {}),
     ...(reconstruction ? { reconstruction } : {}),

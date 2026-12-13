@@ -6,6 +6,7 @@ import {
   type Session,
   type SessionAgent,
   type SessionEvent,
+  type SessionModel,
   type ToolCall,
   type ToolEvent,
   type ToolPatch,
@@ -229,6 +230,8 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
   let createdAt: number | undefined
   let metaSeen = false
   let lastTs = 0
+  let modelProvider: string | undefined
+  let model: SessionModel | undefined
 
   records.forEach((record, index) => {
     if (!isRecord(record)) return
@@ -253,8 +256,17 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
       const cwd = asOptionalString(payload.cwd)
       if (cwd) directory = cwd
       threadSource = asOptionalString(payload.thread_source)
+      modelProvider = asOptionalString(payload.model_provider) ?? modelProvider
       agent = agentFromSource(payload.source, threadId ?? sessionId) ?? agent
       createdAt ??= parseTimestamp(payload.timestamp, ts)
+      return
+    }
+
+    if (type === 'turn_context') {
+      // Модель текущего хода: Codex пишет её в `turn_context.model`, а провайдера —
+      // в `session_meta.model_provider`. При нескольких ходах берётся последний.
+      const id = asOptionalString(payload.model)
+      if (id) model = modelProvider ? { id, provider: modelProvider } : { id }
       return
     }
 
@@ -494,6 +506,7 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
     threadId,
     threadSource,
     agent,
+    ...(model ? { model } : {}),
   }
 }
 

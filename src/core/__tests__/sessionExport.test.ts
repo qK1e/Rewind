@@ -24,6 +24,7 @@ function sampleSession(): Session {
     origin: { platform: 'windows' },
     threadId: 'thread-private',
     threadSource: 'rollout',
+    model: { id: 'gpt-6.2-sol', provider: 'openai' },
     events: [
       {
         kind: 'user_message',
@@ -142,6 +143,14 @@ describe('sanitizeSession', () => {
     const write = session.events[1]
     if (write.kind !== 'tool' || write.tool.name !== 'write_file') throw new Error('ожидался tool')
     expect(write.tool.path).toBe(PROJECT_FILE)
+  })
+
+  it('сохраняет модель сессии при санитизации и повторном импорте', () => {
+    const sanitized = sanitizeSession(sampleSession())
+    expect(sanitized.model).toEqual({ id: 'gpt-6.2-sol', provider: 'openai' })
+
+    const imported = parseSessionText(serializeSession(sampleSession()))
+    expect(imported.model).toEqual({ id: 'gpt-6.2-sol', provider: 'openai' })
   })
 })
 

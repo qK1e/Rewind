@@ -300,3 +300,43 @@ describe('FileChange content', () => {
     }
   })
 })
+
+describe('session model', () => {
+  it('reads the model from the last turn_context and the provider from session_meta', () => {
+    const session = buildCodexSession([
+      {
+        timestamp: '2026-07-08T09:16:25.944Z',
+        type: 'session_meta',
+        payload: {
+          id: 'codex-model',
+          cwd: 'C:\\work\\demo',
+          model_provider: 'openai',
+        },
+      },
+      {
+        timestamp: '2026-07-08T09:16:30.000Z',
+        type: 'turn_context',
+        payload: { turn_id: 't1', model: 'gpt-6.2-sol' },
+      },
+      {
+        timestamp: '2026-07-08T09:16:40.000Z',
+        type: 'turn_context',
+        payload: { turn_id: 't2', model: 'gpt-6.2-luna' },
+      },
+    ])
+
+    expect(session.model).toEqual({ id: 'gpt-6.2-luna', provider: 'openai' })
+  })
+
+  it('leaves the model undefined when turn_context is absent', () => {
+    const session = buildCodexSession([
+      {
+        timestamp: '2026-07-08T09:16:25.944Z',
+        type: 'session_meta',
+        payload: { id: 'codex-no-model', cwd: 'C:\\work\\demo' },
+      },
+    ])
+
+    expect(session.model).toBeUndefined()
+  })
+})
