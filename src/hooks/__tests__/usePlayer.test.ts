@@ -358,6 +358,74 @@ describe('usePlayer timing mode', () => {
   })
 })
 
+describe('usePlayer end of timeline', () => {
+  it('does not restart playback when toggled at the end', () => {
+    loadDemo()
+    const total = player.replay?.totalMs ?? 0
+    act(() => {
+      player.seek(total)
+    })
+    expect(player.frontierTime).toBe(total)
+    expect(player.time).toBe(total)
+
+    act(() => {
+      player.toggle()
+    })
+    expect(player.playing).toBe(false)
+    expect(player.frontierTime).toBe(total)
+    expect(player.time).toBe(total)
+  })
+
+  it('restarts from the beginning only via the explicit restart', () => {
+    loadDemo()
+    const total = player.replay?.totalMs ?? 0
+    act(() => {
+      player.seek(total)
+      player.toggle()
+    })
+    expect(player.playing).toBe(false)
+
+    act(() => {
+      player.restart()
+    })
+    expect(player.playing).toBe(true)
+    expect(player.frontierTime).toBe(0)
+    expect(player.time).toBe(0)
+  })
+
+  it('does not restart the last step in step mode', () => {
+    loadDemo()
+    const total = player.replay?.totalMs ?? 0
+    act(() => {
+      player.setTimeline(total, { current: total, retro: total }, [total])
+      player.toggleStepMode()
+    })
+    expect(player.stepMode).toBe(true)
+
+    act(() => {
+      player.toggle()
+    })
+    expect(player.playing).toBe(false)
+    expect(player.time).toBe(total)
+    expect(player.stepMode).toBe(true)
+  })
+
+  it('resumes live waiting when toggled at the end in live mode', () => {
+    loadDemo()
+    const total = player.replay?.totalMs ?? 0
+    act(() => {
+      player.setLiveMode(true)
+      player.seek(total)
+    })
+
+    act(() => {
+      player.toggle()
+    })
+    expect(player.playing).toBe(true)
+    expect(player.time).toBe(total)
+  })
+})
+
 describe('usePlayer step mode', () => {
   function prepareSteps(ends: number[]) {
     act(() => {
