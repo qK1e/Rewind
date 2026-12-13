@@ -6,6 +6,10 @@ export interface ToolInfo {
   target: string
   detail?: string
   touchesFiles: boolean
+  /** Цель — путь, её можно сокращать относительно рабочего пространства. */
+  targetPath?: boolean
+  /** Detail — путь, его можно сокращать; glob и текст не сокращаются. */
+  detailPath?: boolean
 }
 
 function rawString(raw: unknown, ...keys: string[]): string {
@@ -24,15 +28,16 @@ function agentTarget(raw: unknown): string {
 export function describeTool(tool: ToolCall, patches?: ToolPatch[]): ToolInfo {
   switch (tool.name) {
     case 'write_file':
-      return { label: 'write', target: tool.path, touchesFiles: true }
+      return { label: 'write', target: tool.path, touchesFiles: true, targetPath: true }
     case 'edit_file':
-      return { label: 'edit', target: tool.path, touchesFiles: true }
+      return { label: 'edit', target: tool.path, touchesFiles: true, targetPath: true }
     case 'multi_edit':
       return {
         label: 'multi-edit',
         target: tool.path,
         detail: `${tool.edits.length} edit(s)`,
         touchesFiles: true,
+        targetPath: true,
       }
     case 'notebook_edit': {
       const cell = tool.cellId ? `cell ${tool.cellId}` : tool.cellType
@@ -41,20 +46,28 @@ export function describeTool(tool: ToolCall, patches?: ToolPatch[]): ToolInfo {
         target: tool.path,
         detail: [cell, tool.editMode].filter(Boolean).join(' · '),
         touchesFiles: true,
+        targetPath: true,
       }
     }
     case 'bash':
-      return { label: 'bash', target: tool.command, detail: tool.workdir, touchesFiles: false }
+      return {
+        label: 'bash',
+        target: tool.command,
+        detail: tool.workdir,
+        touchesFiles: false,
+        detailPath: true,
+      }
     case 'read_file':
-      return { label: 'read', target: tool.path, touchesFiles: false }
+      return { label: 'read', target: tool.path, touchesFiles: false, targetPath: true }
     case 'list_files':
-      return { label: 'list', target: tool.path, touchesFiles: false }
+      return { label: 'list', target: tool.path, touchesFiles: false, targetPath: true }
     case 'search':
       return {
         label: 'search',
         target: tool.query,
         detail: tool.path ?? tool.include,
         touchesFiles: false,
+        detailPath: tool.path !== undefined,
       }
     case 'todo':
       return {

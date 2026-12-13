@@ -47,6 +47,10 @@ interface ChatPanelProps {
   resetToken?: number
   newSteps?: number
   onSeekToNew?: () => void
+  /** Рабочее пространство сессии для сокращения путей в tool-карточках. */
+  workspace?: string
+  /** Сокращать ли пути в заголовке tool-карточки. */
+  shortenPaths?: boolean
 }
 
 interface PendingMeasurement {
@@ -76,6 +80,8 @@ export function ChatPanel({
   resetToken,
   newSteps = 0,
   onSeekToNew,
+  workspace,
+  shortenPaths,
 }: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
@@ -318,6 +324,8 @@ export function ChatPanel({
       onSaveNote={onSaveNote}
       onDeleteNote={onDeleteNote}
       onClose={closeFocus}
+      workspace={workspace}
+      shortenPaths={shortenPaths}
     />
   ) : null
 
@@ -374,6 +382,8 @@ export function ChatPanel({
         onMeasure={range ? handleMeasure : undefined}
         outputRef={isActive ? outputRef : undefined}
         onOutputScroll={isActive ? handleOutputScroll : undefined}
+        workspace={workspace}
+        shortenPaths={shortenPaths}
       />
     )
   }

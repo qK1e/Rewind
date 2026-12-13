@@ -13,6 +13,10 @@ export interface BlockFocusModalProps {
   onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
   onDeleteNote?: (noteId: string) => void
   onClose: () => void
+  /** Рабочее пространство сессии для сокращения путей в tool-карточках. */
+  workspace?: string
+  /** Сокращать ли пути в заголовке tool-карточки. */
+  shortenPaths?: boolean
 }
 
 function blockClassName(event: SessionEvent): string {
@@ -36,6 +40,8 @@ export function BlockFocusModal({
   onSaveNote,
   onDeleteNote,
   onClose,
+  workspace,
+  shortenPaths,
 }: BlockFocusModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -145,6 +151,8 @@ export function BlockFocusModal({
               conflict={conflict}
               fraction={1}
               noteCount={rowNotes.length}
+              workspace={workspace}
+              shortenPaths={shortenPaths}
             />
           </div>
           {noteThread ? <div className="block-focus-notes">{noteThread}</div> : null}

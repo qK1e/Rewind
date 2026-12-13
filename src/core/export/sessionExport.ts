@@ -4,7 +4,7 @@ const WINDOWS_ABSOLUTE = /^[a-zA-Z]:[\\/]/
 const UNC_ABSOLUTE = /^\\\\/
 const POSIX_ABSOLUTE = /^\//
 
-function isAbsolutePath(path: string): boolean {
+export function isAbsolutePath(path: string): boolean {
   return WINDOWS_ABSOLUTE.test(path) || UNC_ABSOLUTE.test(path) || POSIX_ABSOLUTE.test(path)
 }
 
@@ -53,7 +53,8 @@ export function sanitizeSessionPath(path: string, projectRoot?: string): string 
   return pathBaseName(path)
 }
 
-function collectSessionPaths(session: Session): string[] {
+/** Собирает все пути, встречающиеся в вызовах инструментов, патчах и дельтах. */
+export function collectSessionPaths(session: Session): string[] {
   const paths = new Set<string>()
   const add = (path: string | undefined) => {
     if (path) paths.add(path)

@@ -28,6 +28,9 @@ interface TransportBarProps {
   focusAvailable: boolean
   focusActive: boolean
   onToggleFocus: () => void
+  shortenPaths: boolean
+  shortenPathsAvailable: boolean
+  onToggleShortenPaths: () => void
   searchAvailable: boolean
   onOpenSearch: () => void
   stepMode: boolean
@@ -82,6 +85,9 @@ export function TransportBar({
   focusAvailable,
   focusActive,
   onToggleFocus,
+  shortenPaths,
+  shortenPathsAvailable,
+  onToggleShortenPaths,
   searchAvailable,
   onOpenSearch,
   stepMode,
@@ -262,6 +268,22 @@ export function TransportBar({
         data-testid="focus-edits"
       >
         Только правки
+      </button>
+
+      <button
+        type="button"
+        className="focus-toggle shorten-paths-toggle"
+        onClick={onToggleShortenPaths}
+        aria-pressed={shortenPaths}
+        disabled={disabled || !shortenPathsAvailable}
+        title={
+          shortenPaths
+            ? 'Показывать полные пути в карточках инструментов'
+            : 'Сокращать пути в карточках инструментов относительно рабочего пространства'
+        }
+        data-testid="shorten-paths-toggle"
+      >
+        Короткие пути
       </button>
 
       <button

@@ -90,6 +90,8 @@ import { usePlayer } from './hooks/usePlayer'
 import { useDebouncedValue } from './hooks/useDebouncedValue'
 import { useSessionSearch } from './hooks/useSessionSearch'
 import { useFavorites } from './hooks/useFavorites'
+import { useShortenToolPaths } from './hooks/useShortenToolPaths'
+import { detectWorkspace } from './lib/toolPaths'
 import { useAppUpdate } from './hooks/useAppUpdate'
 import { useSharedSession } from './hooks/useSharedSession'
 import { useAppVersion } from './hooks/useAppVersion'
@@ -160,6 +162,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const shareMode = Boolean(shareId)
   const shared = useSharedSession(shareId ?? null)
   const { favorites, toggleFavorite } = useFavorites(!shareMode)
+  const { shortenPaths, toggleShortenPaths } = useShortenToolPaths(!shareMode)
   const appUpdate = useAppUpdate()
   const appVersion = useAppVersion()
   const whatsNew = useWhatsNew(appVersion, CHANGELOG, !shareMode)
@@ -651,6 +654,10 @@ function App({ shareId = null }: { shareId?: string | null }) {
   )
   const hasEdits = focusTimeline.segments.length > 0
   const focusMode = focusEdits && hasEdits
+  const workspace = useMemo(
+    () => (player.session ? detectWorkspace(player.session) : undefined),
+    [player.session],
+  )
   const focusPoint = focusMode ? timeAt(focusTimeline, player.time) : null
   const focusFrontier = focusMode ? timeAt(focusTimeline, player.frontierTime) : null
   const activeIndex = focusMode
@@ -1374,6 +1381,9 @@ function App({ shareId = null }: { shareId?: string | null }) {
         focusAvailable={hasEdits}
         focusActive={focusMode}
         onToggleFocus={toggleFocusEdits}
+        shortenPaths={shortenPaths}
+        shortenPathsAvailable={Boolean(player.session)}
+        onToggleShortenPaths={toggleShortenPaths}
         searchAvailable={Boolean(replay)}
         onOpenSearch={openSearch}
         stepMode={player.stepMode}
@@ -1468,6 +1478,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
           noteLimitReached={noteLimitReached}
           onSaveNote={saveStepNote}
           onDeleteNote={deleteNote}
+          workspace={workspace}
+          shortenPaths={shortenPaths}
         />
 
         <div className="center-column">
