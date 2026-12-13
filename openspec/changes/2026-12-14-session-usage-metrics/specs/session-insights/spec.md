@@ -44,15 +44,15 @@
 
 ### Requirement: Длительность сессии
 
-Для opencode система SHALL брать длительность из `time_busy`, а при его отсутствии — из `time_updated − time_created`; для Codex SHALL суммировать `duration_ms` записей `task_complete`. При отсутствии данных `Session.durationMs` SHALL отсутствовать.
+Для opencode система SHALL брать длительность как размах событий сессии (от первого до последнего timestamp) — `time_busy` и `time_idle` являются метками времени, а не длительностью; для Codex SHALL суммировать `duration_ms` записей `task_complete`. При отсутствии данных `Session.durationMs` SHALL отсутствовать.
 
-#### Scenario: time_busy известен
-- **WHEN** `session_v2.time_busy` задан для сессии opencode
-- **THEN** `Session.durationMs` равен этому значению
+#### Scenario: У открытой сессии opencode есть события
+- **WHEN** сессия opencode содержит не менее двух событий с положительными timestamp'ами
+- **THEN** `Session.durationMs` равен разности последнего и первого timestamp'а
 
-#### Scenario: time_busy отсутствует
-- **WHEN** `time_busy` не задан, но есть `time_created` и `time_updated`
-- **THEN** `Session.durationMs` равен их разности
+#### Scenario: Событий недостаточно
+- **WHEN** у сессии opencode меньше двух событий с timestamp'ами или размах нулевой
+- **THEN** `Session.durationMs` отсутствует, а длительность не показывается
 
 #### Scenario: Длительность Codex
 - **WHEN** rollout содержит `task_complete` с `duration_ms`

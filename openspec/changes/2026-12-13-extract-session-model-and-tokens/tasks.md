@@ -20,7 +20,7 @@
 - [x] 3.1 opencode v2: итог из `session_v2` (`tokens_input/output/reasoning/cache_read/cache_write`, `cost`); форма полей и санитизация — реализовано в `2026-12-14-session-usage-metrics`.
 - [x] 3.2 opencode v2: кэш и стоимость без валюты (единицы провайдера) — реализовано в `2026-12-14-session-usage-metrics`.
 - [x] 3.3 Codex: формат `event_msg.token_count` (`info.total_token_usage`) подтверждён документацией и покрыт синтетическим тестом; извлечение (только при наличии) — в `2026-12-14-session-usage-metrics`.
-- [x] 3.4 Показ длительности (`time_busy` opencode, `task_complete.duration_ms` Codex) и числа шагов/вызовов — реализовано в `2026-12-14-session-usage-metrics`.
+- [x] 3.4 Показ длительности (размах событий opencode, `task_complete.duration_ms` Codex) и числа шагов/вызовов — реализовано в `2026-12-14-session-usage-metrics`.
 
 ## 4. Прочие источники (отложено)
 

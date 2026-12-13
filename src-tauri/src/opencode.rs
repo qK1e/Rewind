@@ -27,8 +27,6 @@ struct SessionDetail {
     time_created: i64,
     time_updated: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    time_busy: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     tokens_input: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tokens_output: Option<i64>,
@@ -266,7 +264,6 @@ fn load_session_detail(
                 directory: row.get(3)?,
                 time_created: row.get(4)?,
                 time_updated: row.get(5)?,
-                time_busy: None,
                 tokens_input: None,
                 tokens_output: None,
                 tokens_reasoning: None,
@@ -280,8 +277,7 @@ fn load_session_detail(
 }
 
 /// Колонки расхода v2, добавленные в схему позже: старые базы их не имеют.
-const USAGE_COLUMNS: [&str; 7] = [
-    "time_busy",
+const USAGE_COLUMNS: [&str; 6] = [
     "tokens_input",
     "tokens_output",
     "tokens_reasoning",
@@ -304,7 +300,7 @@ fn session_v2_columns(connection: &Connection) -> Result<HashSet<String>, String
     Ok(columns)
 }
 
-/// Деталь v2 вместе с итоговым расходом и активным временем из `session_v2`.
+/// Деталь v2 вместе с итоговым расходом из `session_v2`.
 /// Колонки расхода появились в схеме позже, поэтому отсутствующие подменяются
 /// `null`: старая база загружается без расхода, а не падает.
 fn load_v2_session_detail(
@@ -330,13 +326,12 @@ fn load_v2_session_detail(
                 directory: row.get(3)?,
                 time_created: row.get(4)?,
                 time_updated: row.get(5)?,
-                time_busy: row.get(6)?,
-                tokens_input: row.get(7)?,
-                tokens_output: row.get(8)?,
-                tokens_reasoning: row.get(9)?,
-                tokens_cache_read: row.get(10)?,
-                tokens_cache_write: row.get(11)?,
-                cost: row.get(12)?,
+                tokens_input: row.get(6)?,
+                tokens_output: row.get(7)?,
+                tokens_reasoning: row.get(8)?,
+                tokens_cache_read: row.get(9)?,
+                tokens_cache_write: row.get(10)?,
+                cost: row.get(11)?,
             })
         })
         .optional()
@@ -970,7 +965,6 @@ mod tests {
                     time_created integer not null,
                     time_updated integer not null,
                     time_archived integer,
-                    time_busy integer,
                     tokens_input integer default 0 not null,
                     tokens_output integer default 0 not null,
                     tokens_reasoning integer default 0 not null,
@@ -1007,7 +1001,7 @@ mod tests {
                     ('s-new', 'project-v2', 'New session', 'C:/work', 1, 30, null),
                     ('s-archived', 'project-v2', 'Archived', 'C:/work', 1, 25, 5),
                     ('s-old', 'project-v2', 'Old session', 'C:/work', 1, 20, null);
-                update session_v2 set time_busy = 5, tokens_input = 100, tokens_output = 20,
+                update session_v2 set tokens_input = 100, tokens_output = 20,
                     tokens_reasoning = 3, tokens_cache_read = 40, tokens_cache_write = 2,
                     cost = 0.5 where id = 's-new';
                 insert into session values
@@ -1222,7 +1216,6 @@ mod tests {
             .iter()
             .all(|message| message.message_type.as_deref() != Some("location-switched")));
 
-        assert_eq!(raw.session.time_busy, Some(5));
         assert_eq!(raw.session.tokens_input, Some(100));
         assert_eq!(raw.session.tokens_output, Some(20));
         assert_eq!(raw.session.tokens_reasoning, Some(3));

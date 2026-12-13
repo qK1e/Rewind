@@ -3,11 +3,11 @@
 ## 1. Модель и Rust
 
 - [x] 1.1 Добавить `SessionUsage`, `EventBase.usage`, `SessionMeta.usage`/`durationMs` и чтение `usage` в `src/core/model.ts` (`asSessionUsage`); проверить `npm run typecheck`.
-- [x] 1.2 В `src-tauri/src/opencode.rs` отдавать из `session_v2` поля `time_busy`, `tokens_*`, `cost` в `SessionDetail` (только для v2, опционально); расширить фикстуру и тест; проверить `cargo test --manifest-path src-tauri/Cargo.toml` (41 passed).
+- [x] 1.2 В `src-tauri/src/opencode.rs` отдавать из `session_v2` колонки `tokens_*`, `cost` в `SessionDetail` (только для v2, опционально, через `pragma table_info`); расширить фикстуру и тест; проверить `cargo test --manifest-path src-tauri/Cargo.toml`.
 
 ## 2. Источники
 
-- [x] 2.1 opencode: итог сессии из `session_v2`, пер-ходовая стоимость на последнем событии хода, длительность из `time_busy`/`time_updated − time_created`; покрыть тестами.
+- [x] 2.1 opencode: итог сессии из `session_v2`, пер-ходовая стоимость на последнем событии хода, длительность как размах событий (`time_busy` — метка времени, не используется); покрыть тестами.
 - [x] 2.2 Codex: `event_msg.token_count` → `Session.usage` (только при наличии) и длительность из `task_complete.duration_ms`; покрыть тестами.
 - [x] 2.3 generic: импорт `usage` и пер-ходового `usage`; проверить round-trip `session.v1`.
 

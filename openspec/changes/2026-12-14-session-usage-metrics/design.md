@@ -6,7 +6,7 @@
 
 Ключевые факты из данных:
 
-- `session_v2` содержит `tokens_input`, `tokens_output`, `tokens_reasoning`, `tokens_cache_read`, `tokens_cache_write`, `cost`, `time_created`, `time_updated`, `time_busy`.
+- `session_v2` содержит `tokens_input`, `tokens_output`, `tokens_reasoning`, `tokens_cache_read`, `tokens_cache_write`, `cost`, `time_created`, `time_updated`, `time_busy`, `time_idle`. Важно: `time_busy`/`time_idle` — это **метки времени** переходов состояния (например, `time_busy` = 2026-12-13T11:07:49Z), а не длительности. Общая активная длительность в схеме не хранится.
 - Итог `session_v2` больше суммы по ассистентским сообщениям (например, `tokens_input` 392351 против 390035), поэтому «итог» берётся из колонок, а не суммированием сообщений.
 - Каждое ассистентское сообщение v2 содержит `data.cost` и `data.tokens = { input, output, reasoning, cache: { read, write } }` — есть у всех ходов.
 - Codex: `event_msg.token_count` несёт `info.total_token_usage` (`input_tokens` — общий вход, включая кэш, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`). В доступном rollout этой записи нет: часть интерактивных сессий её не пишет.
@@ -31,7 +31,7 @@
 
 ### D1. Итог opencode — из `session_v2`, а не суммой по ходам
 
-Итог авторитетнее и не теряет токены, не сохранённые в сообщениях. Для этого Rust `SessionDetail` расширяется опциональными `time_busy`, `tokens_input/output/reasoning/cache_read/cache_write`, `cost`; выбираются они только для `session_v2` (устаревшая таблица `session` их не имеет и получает `None`). Поля сериализуются только при наличии (`skip_serializing_if`), поэтому v1-схема не меняется.
+Итог авторитетнее и не теряет токены, не сохранённые в сообщениях. Для этого Rust `SessionDetail` расширяется опциональными `tokens_input/output/reasoning/cache_read/cache_write`, `cost`; выбираются они только для `session_v2` (устаревшая таблица `session` их не имеет и получает `None`), а отсутствующие в старой v2-схеме колонки подменяются `null` через `pragma table_info`. Поля сериализуются только при наличии (`skip_serializing_if`), поэтому v1-схема не меняется.
 
 ### D2. Стоимость показывается без валюты
 
@@ -43,7 +43,7 @@
 
 ### D4. Длительность
 
-opencode: `time_busy`, иначе `time_updated − time_created`. Codex: сумма `task_complete.duration_ms`. Если длительность неизвестна, строка метрик её не показывает.
+opencode: размах событий сессии (от первого до последнего timestamps), потому что `time_busy`/`time_idle` — метки времени, а не длительность, и общей активной длительности в схеме нет. Codex: сумма `task_complete.duration_ms`. Если длительность неизвестна (меньше двух событий или нулевой размах), строка метрик её не показывает.
 
 ### D5. Codex `token_count` — только при наличии
 

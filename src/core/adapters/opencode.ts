@@ -36,8 +36,6 @@ export interface OpencodeRawSessionDetail {
   directory?: string
   time_created?: number
   time_updated?: number
-  /** Активная длительность сессии v2 (мс). */
-  time_busy?: number
   /** Итоговый расход v2; приходит только из `session_v2`. */
   tokens_input?: number
   tokens_output?: number
@@ -318,17 +316,14 @@ function usageFromTurn(data: Record<string, unknown>): SessionUsage | undefined 
   return usageHasValues(usage) ? usage : undefined
 }
 
-/** Длительность сессии: `time_busy`, иначе разность времени создания и обновления. */
-function durationFromDetail(detail: OpencodeRawSessionDetail): number | undefined {
-  if (typeof detail.time_busy === 'number' && Number.isFinite(detail.time_busy) && detail.time_busy > 0) {
-    return detail.time_busy
-  }
-  const created = detail.time_created
-  const updated = detail.time_updated
-  if (typeof created === 'number' && typeof updated === 'number' && updated > created) {
-    return updated - created
-  }
-  return undefined
+/** Длительность сессии как размах событий: от первого до последнего. */
+function durationFromEvents(events: SessionEvent[]): number | undefined {
+  const timestamps = events
+    .map((event) => event.ts)
+    .filter((ts) => Number.isFinite(ts) && ts > 0)
+  if (timestamps.length < 2) return undefined
+  const span = Math.max(...timestamps) - Math.min(...timestamps)
+  return span > 0 ? span : undefined
 }
 
 function sortParts(parts: OpencodeRawPart[]): OpencodeRawPart[] {
@@ -451,7 +446,7 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
       : 'Untitled session'
   const model = modelFromMessages(raw)
   const usage = usageFromSessionDetail(raw.session)
-  const durationMs = durationFromDetail(raw.session)
+  const durationMs = durationFromEvents(events)
 
   return {
     version: SESSION_FORMAT_VERSION,

@@ -729,7 +729,6 @@ describe('session usage', () => {
     const raw = opencodeV2Raw()
     raw.session = {
       ...raw.session,
-      time_busy: 5_000,
       tokens_input: 100,
       tokens_output: 20,
       tokens_reasoning: 3,
@@ -761,7 +760,7 @@ describe('session usage', () => {
       cacheWriteTokens: 2,
       cost: 0.5,
     })
-    expect(session.durationMs).toBe(5_000)
+    expect(session.durationMs).toBe(799)
 
     const lastEvent = session.events.at(-1)
     expect(lastEvent?.usage).toEqual({
@@ -774,12 +773,12 @@ describe('session usage', () => {
     })
   })
 
-  it('omits zero usage and falls back to the timestamps for the duration', () => {
+  it('omits zero usage and derives the duration from the event span', () => {
     const raw = opencodeV2Raw()
     raw.session = { ...raw.session, tokens_input: 0, cost: 0 }
 
     const session = parseOpencodeSession(raw)
     expect(session.usage).toBeUndefined()
-    expect(session.durationMs).toBe(1_000)
+    expect(session.durationMs).toBe(700)
   })
 })
