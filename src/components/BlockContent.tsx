@@ -92,19 +92,21 @@ function ToolCopyButton({ target }: { target: string }) {
     })
   }
 
+  const label = copied ? 'Скопировано' : 'Скопировать команду'
+
   return (
     <button
       type="button"
-      className="tool-copy"
+      className={`tool-copy${copied ? ' is-copied' : ''}`}
       onClick={(clickEvent) => {
         clickEvent.stopPropagation()
         copy()
       }}
-      aria-label="Скопировать команду"
-      title="Скопировать команду"
+      aria-label={label}
+      title={label}
       data-testid="tool-copy"
     >
-      {copied ? 'Скопировано' : 'Копировать'}
+      <span aria-hidden="true">{copied ? '✓' : '⧉'}</span>
     </button>
   )
 }

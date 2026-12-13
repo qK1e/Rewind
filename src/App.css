@@ -1424,13 +1424,13 @@
 
 .tool-copy {
   flex: none;
-  padding: 1px 7px;
+  padding: 1px 5px;
   border: 1px solid var(--border-soft);
   border-radius: 4px;
   background: transparent;
   color: var(--text-faint);
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 1.2;
   cursor: pointer;
 }
 
@@ -1438,6 +1438,11 @@
 .tool-copy:focus-visible {
   border-color: var(--accent-soft);
   color: var(--accent);
+}
+
+.tool-copy.is-copied {
+  border-color: var(--green);
+  color: var(--green);
 }
 
 .status {

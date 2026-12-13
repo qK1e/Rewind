@@ -122,13 +122,17 @@ describe('BlockContent: показ команды tool-вызова', () => {
 
     const copyButton = container.querySelector<HTMLButtonElement>('[data-testid="tool-copy"]')
     expect(copyButton).not.toBeNull()
+    // Кнопка иконочная: внутри только значок, доступное имя — в aria-label/title.
+    expect(copyButton?.getAttribute('aria-label')).toBe('Скопировать команду')
+    expect(copyButton?.textContent).toBe('⧉')
 
     await act(async () => {
       copyButton!.click()
     })
 
     expect(writeText).toHaveBeenCalledWith(command)
-    expect(copyButton?.textContent).toBe('Скопировано')
+    expect(copyButton?.getAttribute('aria-label')).toBe('Скопировано')
+    expect(copyButton?.textContent).toBe('✓')
     expect(onExpand).not.toHaveBeenCalled()
   })
 })
