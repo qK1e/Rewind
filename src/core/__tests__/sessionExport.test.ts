@@ -25,6 +25,8 @@ function sampleSession(): Session {
     threadId: 'thread-private',
     threadSource: 'rollout',
     model: { id: 'gpt-6.2-sol', provider: 'openai' },
+    usage: { inputTokens: 100, outputTokens: 20, cost: 0.5 },
+    durationMs: 1_200,
     events: [
       {
         kind: 'user_message',
@@ -151,6 +153,26 @@ describe('sanitizeSession', () => {
 
     const imported = parseSessionText(serializeSession(sampleSession()))
     expect(imported.model).toEqual({ id: 'gpt-6.2-sol', provider: 'openai' })
+  })
+
+  it('сохраняет расход и длительность при санитизации и повторном импорте', () => {
+    const sanitized = sanitizeSession(sampleSession())
+    expect(sanitized.usage).toEqual({ inputTokens: 100, outputTokens: 20, cost: 0.5 })
+    expect(sanitized.durationMs).toBe(1_200)
+
+    const imported = parseSessionText(serializeSession(sampleSession()))
+    expect(imported.usage).toEqual({ inputTokens: 100, outputTokens: 20, cost: 0.5 })
+    expect(imported.durationMs).toBe(1_200)
+  })
+
+  it('сохраняет расход хода в событии при повторном импорте', () => {
+    const session = sampleSession()
+    const event = session.events[0]
+    if (event.kind !== 'user_message') throw new Error('ожидалось сообщение')
+    event.usage = { cost: 0.25, inputTokens: 10 }
+
+    const imported = parseSessionText(serializeSession(session))
+    expect(imported.events[0].usage).toEqual({ cost: 0.25, inputTokens: 10 })
   })
 })
 

@@ -1,10 +1,11 @@
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import type { RefObject } from 'react'
-import type { SessionEvent } from '../core/model'
+import type { SessionEvent, SessionUsage } from '../core/model'
 import { revealText } from '../core/engine/typing'
 import { highlightSegments } from '../core/search/sessionSearch'
 import { buildUnifiedDiff } from '../lib/diff'
+import { formatCost, sessionUsageParts } from '../lib/sessionMetrics'
 import { describeTool } from '../lib/toolInfo'
 import { MarkdownBody } from './MarkdownBody'
 
@@ -71,6 +72,19 @@ function NoteBadge({ count }: { count: number }) {
   )
 }
 
+function TurnUsageBadge({ usage }: { usage: SessionUsage }) {
+  const cost = formatCost(usage.cost)
+  const detail = sessionUsageParts(usage).join(' · ')
+  const title = `Расход хода${detail ? `: ${detail}` : ''}${
+    cost ? '; стоимость в единицах провайдера' : ''
+  }`
+  return (
+    <span className="turn-usage" title={title} data-testid="turn-usage">
+      {cost ? `≈${cost}` : detail}
+    </span>
+  )
+}
+
 export function BlockContent({
   event,
   conflict,
@@ -88,6 +102,7 @@ export function BlockContent({
   )
   const agent = event.agent?.path ?? null
   const expand = onExpand ? <ExpandButton onExpand={onExpand} /> : null
+  const turnUsage = event.usage ? <TurnUsageBadge usage={event.usage} /> : null
 
   if (event.kind === 'user_message') {
     return (
@@ -109,6 +124,7 @@ export function BlockContent({
         <div className="block-head">
           <span className="bubble-label">Агент</span>
           {agent ? <span className="agent-badge">{agent}</span> : null}
+          {turnUsage}
           {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
           {expand}
         </div>
@@ -128,6 +144,7 @@ export function BlockContent({
         <div className="block-head">
           <span className="reasoning-label">размышление</span>
           {agent ? <span className="agent-badge">{agent}</span> : null}
+          {turnUsage}
           {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
           {expand}
         </div>
@@ -164,6 +181,7 @@ export function BlockContent({
         <span className={`status ${event.status}${conflict ? ' conflict' : ''}`}>
           {conflict ? 'конфликт' : event.status}
         </span>
+        {turnUsage}
         {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
         {expand}
       </div>

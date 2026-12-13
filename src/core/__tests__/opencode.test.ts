@@ -723,3 +723,63 @@ describe('session model', () => {
     expect(parseOpencodeSession(opencodeV2Raw()).model).toBeUndefined()
   })
 })
+
+describe('session usage', () => {
+  it('takes the total from session_v2 and the turn cost from the message', () => {
+    const raw = opencodeV2Raw()
+    raw.session = {
+      ...raw.session,
+      time_busy: 5_000,
+      tokens_input: 100,
+      tokens_output: 20,
+      tokens_reasoning: 3,
+      tokens_cache_read: 40,
+      tokens_cache_write: 2,
+      cost: 0.5,
+    }
+    raw.messages[1] = {
+      ...raw.messages[1],
+      data: {
+        ...(isRecord(raw.messages[1].data) ? raw.messages[1].data : {}),
+        cost: 0.25,
+        tokens: { input: 10, output: 4, reasoning: 1, cache: { read: 8, write: 0 } },
+      },
+    }
+    raw.parts.push({
+      id: 'msg-asst:9',
+      message_id: 'msg-asst',
+      time_created: 1799,
+      data: { type: 'text', text: 'Готово.' },
+    })
+
+    const session = parseOpencodeSession(raw)
+    expect(session.usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 20,
+      reasoningTokens: 3,
+      cacheReadTokens: 40,
+      cacheWriteTokens: 2,
+      cost: 0.5,
+    })
+    expect(session.durationMs).toBe(5_000)
+
+    const lastEvent = session.events.at(-1)
+    expect(lastEvent?.usage).toEqual({
+      inputTokens: 10,
+      outputTokens: 4,
+      reasoningTokens: 1,
+      cacheReadTokens: 8,
+      cacheWriteTokens: 0,
+      cost: 0.25,
+    })
+  })
+
+  it('omits zero usage and falls back to the timestamps for the duration', () => {
+    const raw = opencodeV2Raw()
+    raw.session = { ...raw.session, tokens_input: 0, cost: 0 }
+
+    const session = parseOpencodeSession(raw)
+    expect(session.usage).toBeUndefined()
+    expect(session.durationMs).toBe(1_000)
+  })
+})
