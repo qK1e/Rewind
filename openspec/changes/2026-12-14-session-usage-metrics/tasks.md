@@ -23,6 +23,7 @@
 - [x] 4.2 `npm run check` (596 passed, 2 падения в `ShareDialog.test.tsx` пре-существующие), `npm run build`, `npm run test:e2e` (98 passed), `cargo test` (41 passed).
 - [x] 4.3 Запись в `CHANGELOG.md` `[Unreleased]` и коммит.
 
-## Вне области
+## Вне области (решено)
 
-- Claude Code (`message.model`/`message.usage`) и opencode v1 — ждут подтверждения формата реальными данными (см. `2026-12-13-extract-session-model-and-tokens/tasks.md`).
+- Claude Code (`message.model`/`message.usage`) и opencode v1 — не реализуем: доступных сессий/данных нет.
+- Модель и метрики в `SessionPicker` и диалоге публикации — не добавляем, показываем только в шапке сессии.
