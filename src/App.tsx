@@ -697,6 +697,13 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const previousStep =
     !focusMode && replay ? adjacentStepIndex(replay.steps, activeIndex, -1) : null
   const nextStep = !focusMode && replay ? adjacentStepIndex(replay.steps, activeIndex, 1) : null
+  // Конец таймлайна: воспроизведение завершено и стоит на паузе. В этом
+  // состоянии пробел и ▶ не перезапускают сессию — это доступно только через ↺.
+  const playbackEnded =
+    Boolean(replay) &&
+    player.totalMs > 0 &&
+    !player.playing &&
+    player.frontierTime >= player.totalMs
   const focusSegmentIndex = focusPoint?.segmentIndex ?? -1
   const canPrevStep = focusMode ? focusSegmentIndex > 0 : previousStep !== null
   const canNextStep = focusMode
@@ -1366,6 +1373,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
         frontierTime={player.frontierTime}
         totalMs={player.totalMs}
         playing={player.playing}
+        ended={playbackEnded}
         speed={player.speed}
         disabled={!replay}
         stepPosition={stepPosition}
