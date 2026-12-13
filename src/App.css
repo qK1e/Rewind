@@ -1403,14 +1403,46 @@
   flex: none;
 }
 
+.tool-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 .tool-target {
+  display: block;
+  margin-top: 3px;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.tool-copy {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.tool-copy:hover,
+.tool-copy:focus-visible {
+  border-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tool-copy.is-copied {
+  border-color: var(--green);
+  color: var(--green);
 }
 
 .status {
