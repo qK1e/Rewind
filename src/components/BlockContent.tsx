@@ -1,9 +1,10 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { RefObject } from 'react'
 import type { SessionEvent } from '../core/model'
 import { revealText } from '../core/engine/typing'
 import { highlightSegments } from '../core/search/sessionSearch'
+import { copyCodeText } from '../lib/clipboard'
 import { buildUnifiedDiff } from '../lib/diff'
 import { describeTool } from '../lib/toolInfo'
 import { MarkdownBody } from './MarkdownBody'
@@ -68,6 +69,48 @@ function NoteBadge({ count }: { count: number }) {
     >
       <span aria-hidden="true">✦</span> {count}
     </span>
+  )
+}
+
+/** Полная команда/цель tool-вызова с переносом строк и копированием. */
+function ToolTarget({ target }: { target: string }) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  const copy = () => {
+    void copyCodeText(target).then((ok) => {
+      if (!ok) return
+      setCopied(true)
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setCopied(false), 1600)
+    })
+  }
+
+  return (
+    <div className="tool-target-row">
+      <code className="tool-target" title={target} data-testid="tool-target">
+        {target}
+      </code>
+      <button
+        type="button"
+        className="tool-copy"
+        onClick={(clickEvent) => {
+          clickEvent.stopPropagation()
+          copy()
+        }}
+        aria-label="Скопировать команду"
+        title="Скопировать команду"
+        data-testid="tool-copy"
+      >
+        {copied ? 'Скопировано' : 'Копировать'}
+      </button>
+    </div>
   )
 }
 
@@ -158,15 +201,13 @@ export function BlockContent({
       <div className="tool-head">
         <span className="tool-label">{info.label}</span>
         {agent ? <span className="agent-badge">{agent}</span> : null}
-        <span className="tool-target" title={info.target}>
-          {info.target}
-        </span>
         <span className={`status ${event.status}${conflict ? ' conflict' : ''}`}>
           {conflict ? 'конфликт' : event.status}
         </span>
         {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
         {expand}
       </div>
+      {info.target ? <ToolTarget target={info.target} /> : null}
       {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
       {cellDiff ? (
         <pre className="tool-output tool-cell-diff">
