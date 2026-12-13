@@ -9,7 +9,7 @@ Research в change `2026-12-13-extract-session-model-and-tokens` показал,
 - Ввести необязательный `SessionUsage` (вход/выход/reasoning/кэш чтение-запись и стоимость) в `Session` и в события, обратно совместимо с `session.v1`.
 - opencode v2: брать итог сессии из `session_v2` (`tokens_*`, `cost`), а стоимость и токены хода — из `session_message.data` и прикладывать к последнему событию ассистентского сообщения.
 - Codex: читать `event_msg.token_count` (`info.total_token_usage`) **только если запись присутствует**; иначе usage отсутствует.
-- Длительность: opencode — `time_busy`, иначе `time_updated − time_created`; Codex — сумма `task_complete.duration_ms`.
+- Длительность: opencode — размах событий сессии (`time_busy` — метка времени, не используется); Codex — сумма `task_complete.duration_ms`.
 - UI: строка метрик в шапке (токены, стоимость без валюты, длительность, число шагов и вызовов инструментов) и компактная пометка стоимости хода у блока. Отсутствующие значения SHALL NOT подставляться.
 - Сохранять `usage` и `durationMs` при санитизации, экспорте и повторном импорте `session.v1`.
 - Claude Code и opencode v1 остаются вне области: формат не подтверждён данными (см. `2026-12-13-extract-session-model-and-tokens/tasks.md`).
