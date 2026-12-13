@@ -137,4 +137,44 @@ describe('ChatRow', () => {
 
     expect(container.querySelector('[data-testid="turn-usage"]')).toBeNull()
   })
+
+  it('копирует команду tool-вызова, не переключая активный шаг', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    const event: SessionEvent = {
+      id: 'event-tool',
+      ts: 0,
+      kind: 'tool',
+      callId: 'call-1',
+      tool: { name: 'bash', command: 'git status --short' },
+      status: 'completed',
+    }
+    const onSelect = vi.fn()
+
+    act(() => {
+      root.render(
+        <ChatRow
+          index={0}
+          event={event}
+          conflict={false}
+          isActive={false}
+          fraction={1}
+          onSelect={onSelect}
+        />,
+      )
+    })
+
+    const copyButton = container.querySelector<HTMLButtonElement>('[data-testid="tool-copy"]')
+    expect(copyButton).not.toBeNull()
+
+    await act(async () => {
+      copyButton!.click()
+    })
+
+    expect(writeText).toHaveBeenCalledWith('git status --short')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
 })

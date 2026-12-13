@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -137,6 +138,10 @@ pub struct SessionDelta {
 const LEGACY_LIST_SQL: &str = "select id, title, directory, time_created, time_updated \
      from session order by time_updated desc";
 
+const V2_ONLY_LIST_SQL: &str = "select id, coalesce(title, ''), directory, time_created, time_updated \
+     from session_v2 where time_archived is null \
+     order by 5 desc";
+
 const V2_LIST_SQL: &str = "select id, coalesce(title, ''), directory, time_created, time_updated \
      from session_v2 where time_archived is null \
      union all \
@@ -211,6 +216,17 @@ fn has_v2_schema(connection: &Connection) -> Result<bool, String> {
     Ok(count == 3)
 }
 
+fn table_exists(connection: &Connection, name: &str) -> Result<bool, String> {
+    let count: i64 = connection
+        .query_row(
+            "select count(*) from sqlite_master where type = 'table' and name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    Ok(count > 0)
+}
+
 fn query_sessions(connection: &Connection, sql: &str) -> Result<Vec<SessionSummary>, String> {
     let mut statement = connection.prepare(sql).map_err(db_error)?;
     let rows = statement
@@ -263,35 +279,66 @@ fn load_session_detail(
         .map_err(db_error)
 }
 
+/// Колонки расхода v2, добавленные в схему позже: старые базы их не имеют.
+const USAGE_COLUMNS: [&str; 7] = [
+    "time_busy",
+    "tokens_input",
+    "tokens_output",
+    "tokens_reasoning",
+    "tokens_cache_read",
+    "tokens_cache_write",
+    "cost",
+];
+
+fn session_v2_columns(connection: &Connection) -> Result<HashSet<String>, String> {
+    let mut statement = connection
+        .prepare("pragma table_info(session_v2)")
+        .map_err(db_error)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(db_error)?;
+    let mut columns = HashSet::new();
+    for row in rows {
+        columns.insert(row.map_err(db_error)?);
+    }
+    Ok(columns)
+}
+
 /// Деталь v2 вместе с итоговым расходом и активным временем из `session_v2`.
+/// Колонки расхода появились в схеме позже, поэтому отсутствующие подменяются
+/// `null`: старая база загружается без расхода, а не падает.
 fn load_v2_session_detail(
     connection: &Connection,
     session_id: &str,
 ) -> Result<Option<SessionDetail>, String> {
+    let columns = session_v2_columns(connection)?;
+    let mut select = String::from(
+        "id, project_id, coalesce(title, ''), directory, time_created, time_updated",
+    );
+    for name in USAGE_COLUMNS {
+        select.push_str(", ");
+        select.push_str(if columns.contains(name) { name } else { "null" });
+    }
+    let sql = format!("select {select} from session_v2 where id = ?1");
+
     connection
-        .query_row(
-            "select id, project_id, coalesce(title, ''), directory, time_created, time_updated, \
-             time_busy, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, \
-             tokens_cache_write, cost from session_v2 where id = ?1",
-            [session_id],
-            |row| {
-                Ok(SessionDetail {
-                    id: row.get(0)?,
-                    project_id: row.get(1)?,
-                    title: row.get(2)?,
-                    directory: row.get(3)?,
-                    time_created: row.get(4)?,
-                    time_updated: row.get(5)?,
-                    time_busy: row.get(6)?,
-                    tokens_input: row.get(7)?,
-                    tokens_output: row.get(8)?,
-                    tokens_reasoning: row.get(9)?,
-                    tokens_cache_read: row.get(10)?,
-                    tokens_cache_write: row.get(11)?,
-                    cost: row.get(12)?,
-                })
-            },
-        )
+        .query_row(&sql, [session_id], |row| {
+            Ok(SessionDetail {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                title: row.get(2)?,
+                directory: row.get(3)?,
+                time_created: row.get(4)?,
+                time_updated: row.get(5)?,
+                time_busy: row.get(6)?,
+                tokens_input: row.get(7)?,
+                tokens_output: row.get(8)?,
+                tokens_reasoning: row.get(9)?,
+                tokens_cache_read: row.get(10)?,
+                tokens_cache_write: row.get(11)?,
+                cost: row.get(12)?,
+            })
+        })
         .optional()
         .map_err(db_error)
 }
@@ -300,10 +347,13 @@ fn load_legacy_session(
     connection: &Connection,
     session_id: &str,
 ) -> Result<RawSession, String> {
+    if !table_exists(connection, "session")? {
+        return Err(format!("session {session_id} not found"));
+    }
     let session = load_session_detail(connection, session_id, "session")?
         .ok_or_else(|| format!("session {session_id} not found"))?;
 
-    let messages = {
+    let messages = if table_exists(connection, "message")? {
         let mut statement = connection
             .prepare(
                 "select id, time_created, data from message \
@@ -328,9 +378,11 @@ fn load_legacy_session(
             messages.push(row.map_err(db_error)?);
         }
         messages
+    } else {
+        Vec::new()
     };
 
-    let parts = {
+    let parts = if table_exists(connection, "part")? {
         let mut statement = connection
             .prepare(
                 "select id, message_id, time_created, data from part \
@@ -355,6 +407,8 @@ fn load_legacy_session(
             parts.push(row.map_err(db_error)?);
         }
         parts
+    } else {
+        Vec::new()
     };
 
     Ok(RawSession {
@@ -505,7 +559,12 @@ fn load_v2_session(
 pub fn opencode_list_sessions() -> Result<Vec<SessionSummary>, String> {
     let connection = connect()?;
     if has_v2_schema(&connection)? {
-        query_sessions(&connection, V2_LIST_SQL)
+        let sql = if table_exists(&connection, "session")? {
+            V2_LIST_SQL
+        } else {
+            V2_ONLY_LIST_SQL
+        };
+        query_sessions(&connection, sql)
     } else {
         query_sessions(&connection, LEGACY_LIST_SQL)
     }
@@ -973,6 +1032,60 @@ mod tests {
         db
     }
 
+    /// База со свежей схемой opencode: только v2-таблицы, устаревшей `session` нет.
+    fn write_v2_only_fixture(name: &str) -> PathBuf {
+        let dir = fixture_dir(name);
+        let db = dir.join("opencode.db");
+        let connection = Connection::open(&db).unwrap();
+
+        connection
+            .execute_batch(
+                "create table session_v2 (
+                    id text primary key,
+                    project_id text not null,
+                    title text,
+                    directory text not null,
+                    time_created integer not null,
+                    time_updated integer not null,
+                    time_archived integer
+                );
+                create table session_message (
+                    id text primary key,
+                    session_id text not null,
+                    type text not null,
+                    seq integer not null,
+                    time_created integer not null,
+                    time_updated integer not null,
+                    data text not null
+                );
+                create table session_part (
+                    message_id text not null,
+                    session_id text not null,
+                    ordinal integer not null,
+                    type text not null,
+                    call_id text,
+                    time_created integer not null,
+                    time_updated integer not null,
+                    data text not null,
+                    primary key(message_id, ordinal)
+                );",
+            )
+            .unwrap();
+
+        connection
+            .execute_batch(
+                "insert into session_v2 values
+                    ('s-new', 'project-v2', 'New session', 'C:/work', 1, 30, null),
+                    ('s-archived', 'project-v2', 'Archived', 'C:/work', 1, 25, 5),
+                    ('s-old', 'project-v2', 'Old session', 'C:/work', 1, 20, null);
+                insert into session_message values
+                    ('m-user', 's-new', 'user', 0, 2, 2, '{\"text\":\"hello\",\"time\":{\"created\":2}}');",
+            )
+            .unwrap();
+
+        db
+    }
+
     fn use_database(db: &PathBuf) -> EnvGuard {
         std::env::set_var("REWIND_OPENCODE_DB", db);
         EnvGuard
@@ -1036,6 +1149,46 @@ mod tests {
             1
         );
         assert!(sessions.iter().all(|session| session.id != "s-archived"));
+
+        drop(_env);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn lists_v2_sessions_when_legacy_table_is_absent() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let db = write_v2_only_fixture("v2-only-list");
+        let _env = use_database(&db);
+
+        let sessions = opencode_list_sessions().unwrap();
+        let ids: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(ids, vec!["s-new", "s-old"]);
+        assert!(sessions.iter().all(|session| session.id != "s-archived"));
+
+        drop(_env);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn loads_v2_session_when_legacy_table_is_absent() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let db = write_v2_only_fixture("v2-only-load");
+        let _env = use_database(&db);
+
+        let raw = opencode_load_session("s-new".to_string()).unwrap();
+        assert_eq!(raw.schema, "v2");
+        assert_eq!(raw.session.project_id, "project-v2");
+        assert_eq!(raw.messages.len(), 1);
+        // Схема без колонок расхода загружается без них, а не падает.
+        assert!(raw.session.tokens_input.is_none());
+        assert!(raw.session.cost.is_none());
+
+        let error = match opencode_load_session("missing".to_string()) {
+            Ok(_) => panic!("expected missing session to fail"),
+            Err(error) => error,
+        };
+        assert!(error.contains("not found"), "{error}");
+        assert!(!error.contains("no such table"), "{error}");
 
         drop(_env);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
