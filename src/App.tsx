@@ -112,7 +112,8 @@ import {
   fileCommentCounts,
 } from './core/comments/comments'
 import { bundledChangelog } from './lib/changelog'
-import { sessionKey, sessionSourceLabel } from './lib/sessionList'
+import { sessionKey, sessionModelLabel, sessionSourceLabel } from './lib/sessionList'
+import { sessionMetricsLabel } from './lib/sessionMetrics'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
 
 const TerminalPanel = lazy(() =>
@@ -657,6 +658,19 @@ function App({ shareId = null }: { shareId?: string | null }) {
     : false
 
   const replay = player.replay
+
+  const sessionMetrics = useMemo(
+    () =>
+      player.session
+        ? sessionMetricsLabel({
+            usage: player.session.usage,
+            durationMs: player.session.durationMs,
+            stepCount: replay?.steps.length,
+            toolCount: player.session.events.filter((event) => event.kind === 'tool').length,
+          })
+        : '',
+    [player.session, replay],
+  )
   const focusTimeline = useMemo(
     () =>
       replay
@@ -1380,8 +1394,18 @@ function App({ shareId = null }: { shareId?: string | null }) {
               </span>
               <span className="session-source">
                 {sessionSourceLabel(player.session)}
+                {player.session.model ? ` · ${sessionModelLabel(player.session)}` : ''}
                 {player.session.directory ? ` · ${player.session.directory}` : ''}
               </span>
+              {sessionMetrics ? (
+                <span
+                  className="session-usage"
+                  data-testid="session-usage"
+                  title="Расход сессии: токены, стоимость в единицах провайдера, длительность и объём"
+                >
+                  {sessionMetrics}
+                </span>
+              ) : null}
               {shareMode && shareExpiresAt ? (
                 <span className="session-source" data-testid="share-viewer-expiry">
                   Ссылка действует до {formatShareExpiry(shareExpiresAt)}

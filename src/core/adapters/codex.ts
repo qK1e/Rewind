@@ -3,9 +3,12 @@ import {
   asString,
   isRecord,
   SESSION_FORMAT_VERSION,
+  usageHasValues,
   type Session,
   type SessionAgent,
   type SessionEvent,
+  type SessionModel,
+  type SessionUsage,
   type ToolCall,
   type ToolEvent,
   type ToolPatch,
@@ -175,6 +178,23 @@ function durationMs(value: unknown): number | undefined {
   return Math.round(secs * 1000 + nanos / 1_000_000)
 }
 
+/** Итог расхода Codex из `event_msg.token_count` → `info.total_token_usage`. */
+function codexTokenUsage(payload: Record<string, unknown>): SessionUsage | undefined {
+  const info = isRecord(payload.info) ? payload.info : undefined
+  const total = info && isRecord(info.total_token_usage) ? info.total_token_usage : undefined
+  if (!total) return undefined
+  const usage: SessionUsage = {}
+  const put = (key: keyof SessionUsage, value: unknown) => {
+    if (typeof value === 'number' && Number.isFinite(value)) usage[key] = value
+  }
+  put('inputTokens', total.input_tokens)
+  put('cacheReadTokens', total.cached_input_tokens)
+  put('cacheWriteTokens', total.cache_write_input_tokens)
+  put('outputTokens', total.output_tokens)
+  put('reasoningTokens', total.reasoning_output_tokens)
+  return usageHasValues(usage) ? usage : undefined
+}
+
 function patchKind(value: string): ToolPatch['kind'] {
   if (value === 'add') return 'create'
   if (value === 'delete') return 'delete'
@@ -229,6 +249,10 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
   let createdAt: number | undefined
   let metaSeen = false
   let lastTs = 0
+  let modelProvider: string | undefined
+  let model: SessionModel | undefined
+  let usage: SessionUsage | undefined
+  let sessionDurationMs = 0
 
   records.forEach((record, index) => {
     if (!isRecord(record)) return
@@ -253,8 +277,31 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
       const cwd = asOptionalString(payload.cwd)
       if (cwd) directory = cwd
       threadSource = asOptionalString(payload.thread_source)
+      modelProvider = asOptionalString(payload.model_provider) ?? modelProvider
       agent = agentFromSource(payload.source, threadId ?? sessionId) ?? agent
       createdAt ??= parseTimestamp(payload.timestamp, ts)
+      return
+    }
+
+    if (type === 'turn_context') {
+      // Модель текущего хода: Codex пишет её в `turn_context.model`, а провайдера —
+      // в `session_meta.model_provider`. При нескольких ходах берётся последний.
+      const id = asOptionalString(payload.model)
+      if (id) model = modelProvider ? { id, provider: modelProvider } : { id }
+      return
+    }
+
+    if (type === 'event_msg' && payloadType === 'token_count') {
+      // Запись есть не во всех сессиях; итог — кумулятивный `total_token_usage`
+      // последней такой записи. Отсутствие записи не синтезируется.
+      const next = codexTokenUsage(payload)
+      if (next) usage = next
+      return
+    }
+
+    if (type === 'event_msg' && payloadType === 'task_complete') {
+      const ms = typeof payload.duration_ms === 'number' ? payload.duration_ms : 0
+      if (Number.isFinite(ms) && ms > 0) sessionDurationMs += ms
       return
     }
 
@@ -494,6 +541,9 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
     threadId,
     threadSource,
     agent,
+    ...(model ? { model } : {}),
+    ...(usage ? { usage } : {}),
+    ...(sessionDurationMs > 0 ? { durationMs: sessionDurationMs } : {}),
   }
 }
 

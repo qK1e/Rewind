@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -25,6 +26,18 @@ struct SessionDetail {
     directory: String,
     time_created: i64,
     time_updated: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_input: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_output: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_reasoning: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_cache_read: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_cache_write: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -251,6 +264,74 @@ fn load_session_detail(
                 directory: row.get(3)?,
                 time_created: row.get(4)?,
                 time_updated: row.get(5)?,
+                tokens_input: None,
+                tokens_output: None,
+                tokens_reasoning: None,
+                tokens_cache_read: None,
+                tokens_cache_write: None,
+                cost: None,
+            })
+        })
+        .optional()
+        .map_err(db_error)
+}
+
+/// Колонки расхода v2, добавленные в схему позже: старые базы их не имеют.
+const USAGE_COLUMNS: [&str; 6] = [
+    "tokens_input",
+    "tokens_output",
+    "tokens_reasoning",
+    "tokens_cache_read",
+    "tokens_cache_write",
+    "cost",
+];
+
+fn session_v2_columns(connection: &Connection) -> Result<HashSet<String>, String> {
+    let mut statement = connection
+        .prepare("pragma table_info(session_v2)")
+        .map_err(db_error)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(db_error)?;
+    let mut columns = HashSet::new();
+    for row in rows {
+        columns.insert(row.map_err(db_error)?);
+    }
+    Ok(columns)
+}
+
+/// Деталь v2 вместе с итоговым расходом из `session_v2`.
+/// Колонки расхода появились в схеме позже, поэтому отсутствующие подменяются
+/// `null`: старая база загружается без расхода, а не падает.
+fn load_v2_session_detail(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Option<SessionDetail>, String> {
+    let columns = session_v2_columns(connection)?;
+    let mut select = String::from(
+        "id, project_id, coalesce(title, ''), directory, time_created, time_updated",
+    );
+    for name in USAGE_COLUMNS {
+        select.push_str(", ");
+        select.push_str(if columns.contains(name) { name } else { "null" });
+    }
+    let sql = format!("select {select} from session_v2 where id = ?1");
+
+    connection
+        .query_row(&sql, [session_id], |row| {
+            Ok(SessionDetail {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                title: row.get(2)?,
+                directory: row.get(3)?,
+                time_created: row.get(4)?,
+                time_updated: row.get(5)?,
+                tokens_input: row.get(6)?,
+                tokens_output: row.get(7)?,
+                tokens_reasoning: row.get(8)?,
+                tokens_cache_read: row.get(9)?,
+                tokens_cache_write: row.get(10)?,
+                cost: row.get(11)?,
             })
         })
         .optional()
@@ -391,7 +472,7 @@ fn load_v2_session(
     connection: &Connection,
     session_id: &str,
 ) -> Result<Option<RawSession>, String> {
-    let Some(session) = load_session_detail(connection, session_id, "session_v2")? else {
+    let Some(session) = load_v2_session_detail(connection, session_id)? else {
         return Ok(None);
     };
 
@@ -753,7 +834,7 @@ pub fn opencode_load_session_since(
                     return Ok(raw_to_delta(raw, true));
                 }
             } else {
-                let session = load_session_detail(&connection, &session_id, "session_v2")?
+                let session = load_v2_session_detail(&connection, &session_id)?
                     .ok_or_else(|| format!("source-unavailable: session {session_id} not found"))?;
                 let cursor = since.time_updated.max(since.max_updated);
                 let messages = load_v2_message_rows(&connection, &session_id, cursor)?;
@@ -883,7 +964,13 @@ mod tests {
                     directory text not null,
                     time_created integer not null,
                     time_updated integer not null,
-                    time_archived integer
+                    time_archived integer,
+                    tokens_input integer default 0 not null,
+                    tokens_output integer default 0 not null,
+                    tokens_reasoning integer default 0 not null,
+                    tokens_cache_read integer default 0 not null,
+                    tokens_cache_write integer default 0 not null,
+                    cost real default 0 not null
                 );
                 create table session_message (
                     id text primary key,
@@ -910,10 +997,13 @@ mod tests {
 
         connection
             .execute_batch(
-                "insert into session_v2 values
+                "insert into session_v2 (id, project_id, title, directory, time_created, time_updated, time_archived) values
                     ('s-new', 'project-v2', 'New session', 'C:/work', 1, 30, null),
                     ('s-archived', 'project-v2', 'Archived', 'C:/work', 1, 25, 5),
                     ('s-old', 'project-v2', 'Old session', 'C:/work', 1, 20, null);
+                update session_v2 set tokens_input = 100, tokens_output = 20,
+                    tokens_reasoning = 3, tokens_cache_read = 40, tokens_cache_write = 2,
+                    cost = 0.5 where id = 's-new';
                 insert into session values
                     ('s-old', 'project-v2', 'Old legacy copy', 'C:/work', 1, 20),
                     ('s-legacy', 'project-legacy', 'Legacy only', 'C:/work', 1, 10);
@@ -1083,6 +1173,9 @@ mod tests {
         assert_eq!(raw.schema, "v2");
         assert_eq!(raw.session.project_id, "project-v2");
         assert_eq!(raw.messages.len(), 1);
+        // Схема без колонок расхода загружается без них, а не падает.
+        assert!(raw.session.tokens_input.is_none());
+        assert!(raw.session.cost.is_none());
 
         let error = match opencode_load_session("missing".to_string()) {
             Ok(_) => panic!("expected missing session to fail"),
@@ -1123,6 +1216,13 @@ mod tests {
             .iter()
             .all(|message| message.message_type.as_deref() != Some("location-switched")));
 
+        assert_eq!(raw.session.tokens_input, Some(100));
+        assert_eq!(raw.session.tokens_output, Some(20));
+        assert_eq!(raw.session.tokens_reasoning, Some(3));
+        assert_eq!(raw.session.tokens_cache_read, Some(40));
+        assert_eq!(raw.session.tokens_cache_write, Some(2));
+        assert_eq!(raw.session.cost, Some(0.5));
+
         let payload = serde_json::to_value(&raw).unwrap();
         assert_eq!(payload["schema"], "v2");
         assert_eq!(payload["messages"][1]["type"], "assistant");
@@ -1130,6 +1230,8 @@ mod tests {
         assert_eq!(payload["locations"][0]["from"], "C:/work");
         assert_eq!(payload["locations"][1]["to"], "C:/work");
         assert_eq!(payload["locations"][1]["time"], 320);
+        assert_eq!(payload["session"]["tokens_input"], 100);
+        assert_eq!(payload["session"]["cost"], 0.5);
 
         let old = opencode_load_session("s-old".to_string()).unwrap();
         assert_eq!(old.schema, "v2");
@@ -1148,6 +1250,8 @@ mod tests {
         let legacy_payload = serde_json::to_value(&legacy).unwrap();
         assert_eq!(legacy_payload["schema"], "v1");
         assert!(legacy_payload["messages"][0].get("type").is_none());
+        assert!(legacy.session.tokens_input.is_none());
+        assert!(legacy_payload["session"].get("tokens_input").is_none());
 
         drop(_env);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());

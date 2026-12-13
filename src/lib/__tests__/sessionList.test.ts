@@ -16,6 +16,7 @@ import {
   projectCounts,
   projectKey,
   sessionKey,
+  sessionModelLabel,
   sessionSourceLabel,
   sourceCounts,
   subagentSessionCount,
@@ -204,6 +205,30 @@ describe('sessionList', () => {
     expect(sessionSourceLabel(codexUbuntu)).toBe('codex · WSL Ubuntu')
     expect(sessionSourceLabel(codexWindows)).toBe('codex · Windows')
     expect(sessionSourceLabel(opencode)).toBe('opencode')
+  })
+
+  it('labels the session model and omits it when unknown', () => {
+    expect(sessionModelLabel(opencode)).toBe('')
+    expect(
+      sessionModelLabel(
+        session({
+          id: 'opencode-model',
+          source: 'opencode',
+          title: 'Model',
+          model: { id: 'deepseek/deepseek-v4.1-flash', provider: 'devhands' },
+        }),
+      ),
+    ).toBe('deepseek/deepseek-v4.1-flash (devhands)')
+    expect(
+      sessionModelLabel(
+        session({
+          id: 'opencode-model-bare',
+          source: 'opencode',
+          title: 'Model',
+          model: { id: 'gpt-6.2-sol' },
+        }),
+      ),
+    ).toBe('gpt-6.2-sol')
   })
 
   it('groups sessions by source and environment in a stable order', () => {

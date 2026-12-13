@@ -16,6 +16,31 @@ export interface SessionAgent {
   role?: string
 }
 
+/**
+ * Модель, которой выполнялась сессия. Идентификатор хранится в формате
+ * источника (например, `deepseek/deepseek-v4.1-flash`), провайдер — как его
+ * называет источник (например, `openrouter`). Поля необязательны: источник
+ * может не сообщать модель, и тогда `model` отсутствует.
+ */
+export interface SessionModel {
+  id: string
+  provider?: string
+}
+
+/**
+ * Расход сессии или отдельного хода. Все поля необязательны: источник может
+ * сообщать только часть значений (например, токены без стоимости), а пустой
+ * расход не создаётся вовсе. `cost` хранится в единицах провайдера, не в валюте.
+ */
+export interface SessionUsage {
+  inputTokens?: number
+  outputTokens?: number
+  reasoningTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  cost?: number
+}
+
 export interface SessionMeta {
   id: string
   source: SessionSource
@@ -27,6 +52,11 @@ export interface SessionMeta {
   threadId?: string
   threadSource?: string
   agent?: SessionAgent
+  model?: SessionModel
+  /** Итоговый расход сессии, если источник его сообщает. */
+  usage?: SessionUsage
+  /** Активная длительность сессии в миллисекундах, если известна. */
+  durationMs?: number
 }
 
 export type FileDeltaKind = 'create' | 'modify' | 'delete'
@@ -88,6 +118,8 @@ interface EventBase {
   id: string
   ts: number
   agent?: SessionAgent
+  /** Расход хода, приложенный к событию, если источник его сообщает. */
+  usage?: SessionUsage
 }
 
 export interface MessageEvent extends EventBase {
@@ -168,6 +200,52 @@ export function asString(value: unknown, fallback = ''): string {
 
 export function asOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
+}
+
+/** Читает модель сессии из нормализованного `session.v1` (импорт и экспорт). */
+export function asSessionModel(value: unknown): SessionModel | undefined {
+  if (!isRecord(value)) return undefined
+  const id = asOptionalString(value.id)
+  if (!id) return undefined
+  const provider = asOptionalString(value.provider)
+  return provider ? { id, provider } : { id }
+}
+
+const USAGE_KEYS = [
+  'inputTokens',
+  'outputTokens',
+  'reasoningTokens',
+  'cacheReadTokens',
+  'cacheWriteTokens',
+  'cost',
+] as const
+
+/**
+ * Читает расход из нормализованного `session.v1` или из поля источника.
+ * Возвращает `undefined`, если ни одного числового значения нет, чтобы не
+ * создавать пустой расход.
+ */
+export function asSessionUsage(value: unknown): SessionUsage | undefined {
+  if (!isRecord(value)) return undefined
+  const usage: SessionUsage = {}
+  let hasValue = false
+  for (const key of USAGE_KEYS) {
+    const raw = value[key]
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      usage[key] = raw
+      hasValue = true
+    }
+  }
+  return hasValue ? usage : undefined
+}
+
+/** Истина, если в расходе есть хотя бы одно ненулевое значение. */
+export function usageHasValues(usage: SessionUsage | undefined): boolean {
+  if (!usage) return false
+  return USAGE_KEYS.some((key) => {
+    const value = usage[key]
+    return typeof value === 'number' && value !== 0
+  })
 }
 
 export function asNotebookEditMode(value: unknown): NotebookEditMode {

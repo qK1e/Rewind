@@ -4,9 +4,12 @@ import {
   asString,
   isRecord,
   SESSION_FORMAT_VERSION,
+  usageHasValues,
   type FileDeltaKind,
   type Session,
   type SessionEvent,
+  type SessionModel,
+  type SessionUsage,
   type ToolCall,
   type ToolPatch,
   type ToolStatus,
@@ -33,6 +36,13 @@ export interface OpencodeRawSessionDetail {
   directory?: string
   time_created?: number
   time_updated?: number
+  /** Итоговый расход v2; приходит только из `session_v2`. */
+  tokens_input?: number
+  tokens_output?: number
+  tokens_reasoning?: number
+  tokens_cache_read?: number
+  tokens_cache_write?: number
+  cost?: number
 }
 
 /** Переключение рабочей директории сессии v2 (`location-switched`). */
@@ -247,6 +257,75 @@ function isV2(raw: OpencodeRawSession): boolean {
   return raw.schema === 'v2'
 }
 
+/**
+ * Модель сессии v2 из последнего ассистентского сообщения, где она указана.
+ * opencode хранит модель в `session_message.data.model` (`{ id, providerID }`),
+ * а не в `session_v2`; при нескольких моделях берётся последняя использованная.
+ */
+function modelFromMessages(raw: OpencodeRawSession): SessionModel | undefined {
+  let model: SessionModel | undefined
+  for (const message of raw.messages) {
+    if (message.type !== 'assistant') continue
+    const data = messageData(message)
+    const value = data.model
+    if (!isRecord(value)) continue
+    const id = asOptionalString(value.id)
+    if (!id) continue
+    const provider = asOptionalString(value.providerID)
+    model = provider ? { id, provider } : { id }
+  }
+  return model
+}
+
+/**
+ * Итог расхода v2 из `session_v2`. Поля приходят только для v2-схемы; пустой
+ * расход (все нули) не возвращается.
+ */
+function usageFromSessionDetail(detail: OpencodeRawSessionDetail): SessionUsage | undefined {
+  const usage: SessionUsage = {}
+  const put = (key: keyof SessionUsage, value: number | undefined) => {
+    if (typeof value === 'number' && Number.isFinite(value)) usage[key] = value
+  }
+  put('inputTokens', detail.tokens_input)
+  put('outputTokens', detail.tokens_output)
+  put('reasoningTokens', detail.tokens_reasoning)
+  put('cacheReadTokens', detail.tokens_cache_read)
+  put('cacheWriteTokens', detail.tokens_cache_write)
+  put('cost', detail.cost)
+  return usageHasValues(usage) ? usage : undefined
+}
+
+/** Стоимость и токены одного хода из `session_message.data` (v2). */
+function usageFromTurn(data: Record<string, unknown>): SessionUsage | undefined {
+  const tokens = isRecord(data.tokens) ? data.tokens : undefined
+  const cache = tokens && isRecord(tokens.cache) ? tokens.cache : undefined
+  const usage: SessionUsage = {}
+  const put = (key: keyof SessionUsage, value: unknown) => {
+    if (typeof value === 'number' && Number.isFinite(value)) usage[key] = value
+  }
+  if (tokens) {
+    put('inputTokens', tokens.input)
+    put('outputTokens', tokens.output)
+    put('reasoningTokens', tokens.reasoning)
+  }
+  if (cache) {
+    put('cacheReadTokens', cache.read)
+    put('cacheWriteTokens', cache.write)
+  }
+  put('cost', data.cost)
+  return usageHasValues(usage) ? usage : undefined
+}
+
+/** Длительность сессии как размах событий: от первого до последнего. */
+function durationFromEvents(events: SessionEvent[]): number | undefined {
+  const timestamps = events
+    .map((event) => event.ts)
+    .filter((ts) => Number.isFinite(ts) && ts > 0)
+  if (timestamps.length < 2) return undefined
+  const span = Math.max(...timestamps) - Math.min(...timestamps)
+  return span > 0 ? span : undefined
+}
+
 function sortParts(parts: OpencodeRawPart[]): OpencodeRawPart[] {
   return [...parts].sort(
     (a, b) => a.time_created - b.time_created || a.id.localeCompare(b.id),
@@ -321,6 +400,8 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
 
     const role = v2 ? 'assistant' : asString(data.role)
     const parts = sortParts(partsForMessage(raw, message, partsByMessage))
+    const turnUsage = v2 && role !== 'user' ? usageFromTurn(data) : undefined
+    const turnStart = events.length
 
     for (const part of parts) {
       const partData = isRecord(part.data) ? part.data : {}
@@ -350,6 +431,10 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
         if (event) events.push(event)
       }
     }
+
+    if (turnUsage && events.length > turnStart) {
+      events[events.length - 1].usage = turnUsage
+    }
   }
 
   events.sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id))
@@ -359,6 +444,9 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
     firstUser && firstUser.kind === 'user_message'
       ? firstUser.text.split('\n')[0].slice(0, 80)
       : 'Untitled session'
+  const model = modelFromMessages(raw)
+  const usage = usageFromSessionDetail(raw.session)
+  const durationMs = durationFromEvents(events)
 
   return {
     version: SESSION_FORMAT_VERSION,
@@ -369,6 +457,9 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
     createdAt: raw.session.time_created,
     updatedAt: raw.session.time_updated,
     events,
+    ...(model ? { model } : {}),
+    ...(usage ? { usage } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
   }
 }
 
