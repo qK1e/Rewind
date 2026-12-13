@@ -80,6 +80,7 @@ describe('TransportBar: группы действий', () => {
     expect(group('Воспроизведение')).not.toBeNull()
     expect(group('Навигация по шагам')).not.toBeNull()
     expect(group('Режимы просмотра')).not.toBeNull()
+    expect(group('Поиск по сессии')).not.toBeNull()
     expect(group('Живое слежение')).not.toBeNull()
     expect(group('Темп воспроизведения')).not.toBeNull()
     expect(group('Скорость воспроизведения')).not.toBeNull()
@@ -90,8 +91,11 @@ describe('TransportBar: группы действий', () => {
 
     const modes = group('Режимы просмотра')
     expect(modes?.contains(byTestId('focus-edits'))).toBe(true)
-    expect(modes?.contains(byTestId('search-toggle'))).toBe(true)
     expect(modes?.contains(byTestId('step-mode'))).toBe(true)
+    expect(modes?.contains(byTestId('search-toggle'))).toBe(false)
+
+    const search = group('Поиск по сессии')
+    expect(search?.contains(byTestId('search-toggle'))).toBe(true)
 
     const speeds = group('Скорость воспроизведения')
     expect(speeds?.contains(byTestId('speed-0.5'))).toBe(true)

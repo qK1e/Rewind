@@ -297,18 +297,6 @@ export function TransportBar({
 
         <button
           type="button"
-          className="focus-toggle search-toggle"
-          onClick={onOpenSearch}
-          disabled={disabled || !searchAvailable}
-          title="Поиск по диалогу и файлам (Ctrl+F)"
-          aria-keyshortcuts="Control+F"
-          data-testid="search-toggle"
-        >
-          Поиск
-        </button>
-
-        <button
-          type="button"
           className={`focus-toggle step-toggle${stepMode ? ' is-active' : ''}`}
           onClick={onToggleStep}
           aria-pressed={stepMode}
@@ -321,6 +309,24 @@ export function TransportBar({
           data-testid="step-mode"
         >
           Пошагово
+        </button>
+      </div>
+
+      <div
+        className="transport-group transport-search"
+        role="group"
+        aria-label="Поиск по сессии"
+      >
+        <button
+          type="button"
+          className="focus-toggle search-toggle"
+          onClick={onOpenSearch}
+          disabled={disabled || !searchAvailable}
+          title="Поиск по диалогу и файлам (Ctrl+F)"
+          aria-keyshortcuts="Control+F"
+          data-testid="search-toggle"
+        >
+          Поиск
         </button>
       </div>
 
