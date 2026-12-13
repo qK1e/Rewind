@@ -278,20 +278,26 @@ describe('BlockFocusModal', () => {
   it('keeps focus inside the dialog while tabbing', () => {
     renderModal()
 
+    const dialog = container.querySelector<HTMLElement>('[data-testid="block-focus-dialog"]')!
     const close = container.querySelector<HTMLButtonElement>('[data-testid="block-focus-close"]')
+    const copy = container.querySelector<HTMLButtonElement>('[data-testid="tool-copy"]')
     expect(document.activeElement).toBe(close)
 
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
-    })
-    expect(document.activeElement).toBe(close)
-
+    // Shift+Tab с первого элемента уходит на последний доступный внутри диалога.
     act(() => {
       document.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }),
       )
     })
+    expect(document.activeElement).toBe(copy)
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    // Tab с последнего элемента возвращает фокус на первый, не выходя из диалога.
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    })
     expect(document.activeElement).toBe(close)
+    expect(dialog.contains(document.activeElement)).toBe(true)
   })
 
   it('returns focus to the trigger after closing', () => {

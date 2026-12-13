@@ -286,11 +286,18 @@ export function usePlayer() {
       pause()
       return
     }
-    if (replayRef.current && cursorsRef.current.retro >= totalRef.current) {
-      applyCursors({ current: 0, retro: 0 })
+    // Конец таймлайна — это не повод запускать сессию заново: пробел и ▶ не
+    // сбрасывают курсоры. Запуск с начала остаётся только у явного `restart`.
+    // В live-режиме конец — это ожидание новых шагов, поэтому продолжаем.
+    if (
+      !liveModeRef.current &&
+      totalRef.current > 0 &&
+      cursorsRef.current.retro >= totalRef.current
+    ) {
+      return
     }
     startPlayback()
-  }, [playing, pause, startPlayback, applyCursors])
+  }, [playing, pause, startPlayback])
 
   const toggleStepMode = useCallback(() => {
     const next = !stepModeRef.current
