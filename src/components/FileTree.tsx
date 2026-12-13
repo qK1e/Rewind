@@ -12,6 +12,7 @@ interface FileTreeProps {
   activePath: string | null
   onSelect: (path: string) => void
   noteCounts?: ReadonlyMap<string, number>
+  commentCounts?: ReadonlyMap<string, number>
 }
 
 function splitPath(path: string): { dir: string; name: string } {
@@ -27,6 +28,7 @@ export function FileTree({
   activePath,
   onSelect,
   noteCounts,
+  commentCounts,
 }: FileTreeProps) {
   const scrollRef = useRef<HTMLUListElement>(null)
   const [viewportHeight, setViewportHeight] = useState(0)
@@ -118,6 +120,10 @@ export function FileTree({
     if (path === activePath) classes.push('is-active')
     const patchOnly = patchOnlyPaths?.has(path) ?? false
     const noteCount = noteCounts?.get(path) ?? 0
+    const commentCount = commentCounts?.get(path) ?? 0
+    const parts: string[] = [path]
+    if (noteCount > 0) parts.push(`заметок: ${noteCount}`)
+    if (commentCount > 0) parts.push(`комментариев: ${commentCount}`)
     return (
       <li key={path} data-file-index={index} style={{ height: rowHeight }}>
         <button
@@ -127,11 +133,13 @@ export function FileTree({
           title={
             patchOnly
               ? `${path} (доступен только diff)`
-              : noteCount > 0
-                ? `${path} · заметок: ${noteCount}`
+              : parts.length > 1
+                ? parts.join(' · ')
                 : path
           }
-          aria-label={noteCount > 0 ? `${name}, заметок: ${noteCount}` : undefined}
+          aria-label={
+            parts.length > 1 ? `${name}, ${parts.slice(1).join(', ')}` : undefined
+          }
           data-testid="file-item"
           data-path={path}
         >
@@ -143,6 +151,15 @@ export function FileTree({
               data-testid="file-note-marker"
             >
               <span aria-hidden="true">✦</span> {noteCount}
+            </span>
+          ) : null}
+          {commentCount > 0 ? (
+            <span
+              className="file-comment-badge"
+              aria-hidden="true"
+              data-testid="file-comment-marker"
+            >
+              <span aria-hidden="true">💬</span> {commentCount}
             </span>
           ) : null}
           {patchOnly ? <span className="file-dir">патч</span> : null}

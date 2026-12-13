@@ -1,8 +1,10 @@
 import { memo, useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
-import type { Note, SessionEvent } from '../core/model'
+import type { Comment, Note, NoteTarget, SessionEvent } from '../core/model'
+import { stepComments } from '../core/comments/comments'
 import { stepNotes } from '../core/notes/notes'
 import { BlockContent } from './BlockContent'
+import { CommentThread } from './CommentThread'
 import { NoteThread } from './NoteThread'
 
 export interface ChatRowProps {
@@ -20,6 +22,12 @@ export interface ChatRowProps {
   noteLimitReached?: boolean
   onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
   onDeleteNote?: (noteId: string) => void
+  comments?: readonly Comment[]
+  canComment?: boolean
+  commentLimitReached?: boolean
+  commentAuthor?: string
+  onCommentAuthorChange?: (value: string) => void
+  onAddComment?: (target: NoteTarget, text: string) => Promise<unknown>
   onSelect: (index: number) => void
   onExpand?: (event: SessionEvent, conflict: boolean) => void
   onMeasure?: (id: string, index: number, height: number, element: HTMLElement) => void
@@ -41,6 +49,12 @@ export const ChatRow = memo(function ChatRow({
   noteLimitReached = false,
   onSaveNote,
   onDeleteNote,
+  comments,
+  canComment = false,
+  commentLimitReached = false,
+  commentAuthor,
+  onCommentAuthorChange,
+  onAddComment,
   onSelect,
   onExpand,
   onMeasure,
@@ -89,6 +103,21 @@ export const ChatRow = memo(function ChatRow({
       />
     ) : null
   const noteCount = rowNotes.length
+  const rowComments = comments ? stepComments(comments, event.id) : []
+  const commentThread =
+    comments && (rowComments.length > 0 || (canComment && onAddComment)) ? (
+      <CommentThread
+        comments={rowComments}
+        target={{ kind: 'step', eventId: event.id }}
+        canComment={canComment}
+        limitReached={commentLimitReached}
+        author={commentAuthor}
+        onAuthorChange={onCommentAuthorChange}
+        testId="step-comment-thread"
+        onAdd={onAddComment}
+      />
+    ) : null
+  const commentCount = rowComments.length
 
   if (event.kind === 'user_message') {
     return (
@@ -106,9 +135,11 @@ export const ChatRow = memo(function ChatRow({
           highlightQuery={highlightQuery}
           highlightPhrase={highlightPhrase}
           noteCount={noteCount}
+          commentCount={commentCount}
           onExpand={expand}
         />
         {noteThread}
+        {commentThread}
       </div>
     )
   }
@@ -129,9 +160,11 @@ export const ChatRow = memo(function ChatRow({
           highlightQuery={highlightQuery}
           highlightPhrase={highlightPhrase}
           noteCount={noteCount}
+          commentCount={commentCount}
           onExpand={expand}
         />
         {noteThread}
+        {commentThread}
       </div>
     )
   }
@@ -152,9 +185,11 @@ export const ChatRow = memo(function ChatRow({
           highlightQuery={highlightQuery}
           highlightPhrase={highlightPhrase}
           noteCount={noteCount}
+          commentCount={commentCount}
           onExpand={expand}
         />
         {noteThread}
+        {commentThread}
       </div>
     )
   }
@@ -172,11 +207,13 @@ export const ChatRow = memo(function ChatRow({
         conflict={conflict}
         fraction={fraction}
         noteCount={noteCount}
+        commentCount={commentCount}
         onExpand={expand}
         outputRef={isActive ? outputRef : undefined}
         onOutputScroll={isActive ? onOutputScroll : undefined}
       />
       {noteThread}
+      {commentThread}
     </div>
   )
 })

@@ -17,6 +17,15 @@ vi.mock('./hooks/useSharedSession', () => ({
   useSharedSession: () => ({ state: sharedMock.state, retry: sharedMock.retry }),
 }))
 
+vi.mock('./hooks/useSharedComments', () => ({
+  useSharedComments: () => ({
+    state: { kind: 'ready', comments: [] },
+    retry: () => {},
+    addComment: () => Promise.resolve(),
+    sending: false,
+  }),
+}))
+
 vi.mock('./components/TerminalPanel', () => ({
   TerminalPanel: () => null,
 }))

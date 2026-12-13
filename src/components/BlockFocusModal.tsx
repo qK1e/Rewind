@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
-import type { Note, SessionEvent } from '../core/model'
+import type { Comment, Note, NoteTarget, SessionEvent } from '../core/model'
+import { stepComments } from '../core/comments/comments'
 import { stepNotes } from '../core/notes/notes'
 import { BlockContent } from './BlockContent'
+import { CommentThread } from './CommentThread'
 import { NoteThread } from './NoteThread'
 
 const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable="true"], .cm-editor'
@@ -23,6 +25,12 @@ export interface BlockFocusModalProps {
   noteLimitReached?: boolean
   onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
   onDeleteNote?: (noteId: string) => void
+  comments?: readonly Comment[]
+  canComment?: boolean
+  commentLimitReached?: boolean
+  commentAuthor?: string
+  onCommentAuthorChange?: (value: string) => void
+  onAddComment?: (target: NoteTarget, text: string) => Promise<unknown>
   onClose: () => void
   /** Позиция открытого блока в списке блоков. */
   position?: BlockFocusPosition | null
@@ -54,6 +62,12 @@ export function BlockFocusModal({
   noteLimitReached = false,
   onSaveNote,
   onDeleteNote,
+  comments,
+  canComment = false,
+  commentLimitReached = false,
+  commentAuthor,
+  onCommentAuthorChange,
+  onAddComment,
   onClose,
   position,
   canPrev = false,
@@ -163,6 +177,21 @@ export function BlockFocusModal({
       />
     ) : null
 
+  const rowComments = comments ? stepComments(comments, event.id) : []
+  const commentThread =
+    comments && (rowComments.length > 0 || (canComment && onAddComment)) ? (
+      <CommentThread
+        comments={rowComments}
+        target={{ kind: 'step', eventId: event.id }}
+        canComment={canComment}
+        limitReached={commentLimitReached}
+        author={commentAuthor}
+        onAuthorChange={onCommentAuthorChange}
+        testId="focus-comment-thread"
+        onAdd={onAddComment}
+      />
+    ) : null
+
   const showNav = Boolean(onPrev || onNext)
   const positionLabel = position ? `${position.current}/${position.total}` : '–/–'
 
@@ -238,9 +267,13 @@ export function BlockFocusModal({
               conflict={conflict}
               fraction={1}
               noteCount={rowNotes.length}
+              commentCount={rowComments.length}
             />
           </div>
           {noteThread ? <div className="block-focus-notes">{noteThread}</div> : null}
+          {commentThread ? (
+            <div className="block-focus-comments">{commentThread}</div>
+          ) : null}
         </div>
       </div>
     </div>

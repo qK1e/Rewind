@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReplayStep } from '../core/engine/replay'
 import { isConsoleStep, revealFraction } from '../core/engine/replay'
-import type { Note, SessionEvent } from '../core/model'
+import type { Comment, Note, NoteTarget, SessionEvent } from '../core/model'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { windowRange } from '../lib/windowRange'
 import { BlockFocusModal } from './BlockFocusModal'
@@ -39,6 +39,12 @@ interface ChatPanelProps {
   noteLimitReached?: boolean
   onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
   onDeleteNote?: (noteId: string) => void
+  comments?: readonly Comment[]
+  canComment?: boolean
+  commentLimitReached?: boolean
+  commentAuthor?: string
+  onCommentAuthorChange?: (value: string) => void
+  onAddComment?: (target: NoteTarget, text: string) => Promise<unknown>
   onStepSelect: (index: number) => void
   onNavigateStep?: (index: number) => boolean
   onTogglePlay?: () => void
@@ -71,6 +77,12 @@ export function ChatPanel({
   noteLimitReached = false,
   onSaveNote,
   onDeleteNote,
+  comments,
+  canComment = false,
+  commentLimitReached = false,
+  commentAuthor,
+  onCommentAuthorChange,
+  onAddComment,
   onStepSelect,
   onNavigateStep,
   onTogglePlay,
@@ -372,6 +384,12 @@ export function ChatPanel({
       noteLimitReached={noteLimitReached}
       onSaveNote={onSaveNote}
       onDeleteNote={onDeleteNote}
+      comments={comments}
+      canComment={canComment}
+      commentLimitReached={commentLimitReached}
+      commentAuthor={commentAuthor}
+      onCommentAuthorChange={onCommentAuthorChange}
+      onAddComment={onAddComment}
       onClose={closeFocus}
       position={focusPosition}
       canPrev={focusRowPosition > 0}
@@ -430,6 +448,12 @@ export function ChatPanel({
         noteLimitReached={noteLimitReached}
         onSaveNote={onSaveNote}
         onDeleteNote={onDeleteNote}
+        comments={comments}
+        canComment={canComment}
+        commentLimitReached={commentLimitReached}
+        commentAuthor={commentAuthor}
+        onCommentAuthorChange={onCommentAuthorChange}
+        onAddComment={onAddComment}
         onSelect={handleStepSelect}
         onExpand={handleExpand}
         onMeasure={range ? handleMeasure : undefined}
