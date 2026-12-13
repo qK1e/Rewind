@@ -1403,20 +1403,20 @@
   flex: none;
 }
 
-.tool-target-row {
+.tool-actions {
+  margin-left: auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 6px;
-  margin-top: 3px;
-  min-width: 0;
+  flex: none;
 }
 
 .tool-target {
+  display: block;
+  margin-top: 3px;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--text-dim);
-  flex: 1;
-  min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;

@@ -101,6 +101,13 @@ describe('BlockContent: показ команды tool-вызова', () => {
     expect(container.querySelector('.agent-badge')?.textContent).toBe('subagent:reviewer')
     expect(container.querySelector('[data-testid="step-note-badge"]')?.textContent).toContain('2')
     expect(container.querySelector('[data-testid="block-expand"]')).not.toBeNull()
+
+    // Копирование и разворот — в шапке карточки, а команда вынесена под неё.
+    const head = container.querySelector('.tool-head')
+    expect(head?.querySelector('[data-testid="tool-copy"]')).not.toBeNull()
+    expect(head?.querySelector('[data-testid="block-expand"]')).not.toBeNull()
+    expect(head?.querySelector('[data-testid="tool-target"]')).toBeNull()
+    expect(container.querySelector('[data-testid="tool-target"]')).not.toBeNull()
   })
 
   it('копирует команду одним нажатием и не всплывает кликом', async () => {

@@ -72,8 +72,8 @@ function NoteBadge({ count }: { count: number }) {
   )
 }
 
-/** Полная команда/цель tool-вызова с переносом строк и копированием. */
-function ToolTarget({ target }: { target: string }) {
+/** Кнопка копирования команды/цели tool-вызова для шапки карточки. */
+function ToolCopyButton({ target }: { target: string }) {
   const [copied, setCopied] = useState(false)
   const timerRef = useRef<number | null>(null)
 
@@ -93,24 +93,19 @@ function ToolTarget({ target }: { target: string }) {
   }
 
   return (
-    <div className="tool-target-row">
-      <code className="tool-target" title={target} data-testid="tool-target">
-        {target}
-      </code>
-      <button
-        type="button"
-        className="tool-copy"
-        onClick={(clickEvent) => {
-          clickEvent.stopPropagation()
-          copy()
-        }}
-        aria-label="Скопировать команду"
-        title="Скопировать команду"
-        data-testid="tool-copy"
-      >
-        {copied ? 'Скопировано' : 'Копировать'}
-      </button>
-    </div>
+    <button
+      type="button"
+      className="tool-copy"
+      onClick={(clickEvent) => {
+        clickEvent.stopPropagation()
+        copy()
+      }}
+      aria-label="Скопировать команду"
+      title="Скопировать команду"
+      data-testid="tool-copy"
+    >
+      {copied ? 'Скопировано' : 'Копировать'}
+    </button>
   )
 }
 
@@ -205,9 +200,16 @@ export function BlockContent({
           {conflict ? 'конфликт' : event.status}
         </span>
         {noteCount > 0 ? <NoteBadge count={noteCount} /> : null}
-        {expand}
+        <span className="tool-actions">
+          {info.target ? <ToolCopyButton target={info.target} /> : null}
+          {expand}
+        </span>
       </div>
-      {info.target ? <ToolTarget target={info.target} /> : null}
+      {info.target ? (
+        <code className="tool-target" title={info.target} data-testid="tool-target">
+          {info.target}
+        </code>
+      ) : null}
       {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
       {cellDiff ? (
         <pre className="tool-output tool-cell-diff">

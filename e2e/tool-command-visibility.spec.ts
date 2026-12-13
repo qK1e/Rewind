@@ -53,6 +53,11 @@ test('показывает длинную команду tool-вызова це�
   // Команда видна целиком без hover и раскрытия блока.
   await expect(target).toHaveText(LONG_COMMAND)
 
+  // Кнопка копирования — в шапке карточки, а не в строке команды.
+  await expect(
+    page.locator('.tool-card .tool-head [data-testid="tool-copy"]'),
+  ).toBeVisible()
+
   const metrics = await target.evaluate((element) => {
     const style = getComputedStyle(element)
     return {
