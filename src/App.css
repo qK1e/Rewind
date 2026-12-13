@@ -1276,6 +1276,12 @@
   cursor: pointer;
 }
 
+.bubble.is-expandable,
+.reasoning.is-expandable,
+.tool-card.is-expandable {
+  cursor: pointer;
+}
+
 .bubble.is-clickable:hover {
   border-color: var(--accent-soft);
 }
