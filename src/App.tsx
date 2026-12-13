@@ -1329,39 +1329,29 @@ function App({ shareId = null }: { shareId?: string | null }) {
         </div>
       ) : null}
       <header className="app-header">
-        <div className="brand">
-          Rewind
-          {shareMode ? null : (
-            <VersionButton version={appVersion} onClick={() => setAboutOpen(true)} />
+        <div className="header-main">
+          <div className="brand">
+            Rewind
+            {shareMode ? null : (
+              <VersionButton version={appVersion} onClick={() => setAboutOpen(true)} />
+            )}
+          </div>
+          {shareMode ? (
+            <span className="viewer-badge">публичная ссылка</span>
+          ) : (
+            <SessionPicker
+              sessions={sessions}
+              isTauri={isTauri}
+              loading={loading}
+              sessionsLoading={sessionsLoading}
+              favorites={favorites}
+              onToggleFavorite={toggleFavorite}
+              onDemo={() => load(createDemoRequest)}
+              onOpenFile={openFile}
+              onSelectSession={openSession}
+            />
           )}
         </div>
-        {shareMode ? <span className="viewer-badge">публичная ссылка</span> : null}
-        {!shareMode ? (
-          <SessionPicker
-            sessions={sessions}
-            isTauri={isTauri}
-            loading={loading}
-            sessionsLoading={sessionsLoading}
-            favorites={favorites}
-            onToggleFavorite={toggleFavorite}
-            onDemo={() => load(createDemoRequest)}
-            onOpenFile={openFile}
-            onSelectSession={openSession}
-          />
-        ) : null}
-        {isTauri && sessionWithNotes && !shareMode ? (
-          <ExportSessionButton
-            key={currentSessionKey ?? player.session?.id}
-            session={sessionWithNotes}
-          />
-        ) : null}
-        {sessionWithNotes ? (
-          <ShareSessionButton
-            session={sessionWithNotes}
-            stepCount={replay?.steps.length}
-            readOnly={shareMode}
-          />
-        ) : null}
         <div className="session-meta">
           {player.session ? (
             <>
@@ -1416,55 +1406,71 @@ function App({ shareId = null }: { shareId?: string | null }) {
             <span className="session-source">сессия не загружена</span>
           )}
         </div>
-        {player.session ? (
-          <button
-            type="button"
-            className="notes-toggle"
-            onClick={() => setNotesOpen(true)}
-            disabled={!replay}
-            aria-label={`Заметки: ${notes.length}`}
-            title="Список всех заметок сессии"
-            data-testid="notes-toggle"
-          >
-            <span aria-hidden="true">✦</span> Заметки
-            <span className="count" data-testid="notes-count">
-              {notes.length}
+        <div className="header-actions" role="group" aria-label="Действия с сессией">
+          {sessionWithNotes && !shareMode ? (
+            <ShareSessionButton
+              session={sessionWithNotes}
+              stepCount={replay?.steps.length}
+            />
+          ) : null}
+          {isTauri && sessionWithNotes && !shareMode ? (
+            <ExportSessionButton
+              key={currentSessionKey ?? player.session?.id}
+              session={sessionWithNotes}
+            />
+          ) : null}
+          {shareMode && player.session ? (
+            <button
+              type="button"
+              className="comments-toggle"
+              onClick={() => setCommentsOpen(true)}
+              disabled={!replay}
+              aria-label={`Комментарии: ${comments.length}`}
+              title="Список комментариев к ссылке"
+              data-testid="comments-toggle"
+            >
+              <span aria-hidden="true">💬</span> Комментарии
+              <span className="count" data-testid="comments-count">
+                {comments.length}
+              </span>
+            </button>
+          ) : null}
+          {player.session ? (
+            <button
+              type="button"
+              className="notes-toggle"
+              onClick={() => setNotesOpen(true)}
+              disabled={!replay}
+              aria-label={`Заметки: ${notes.length}`}
+              title="Список всех заметок сессии"
+              data-testid="notes-toggle"
+            >
+              <span aria-hidden="true">✦</span> Заметки
+              <span className="count" data-testid="notes-count">
+                {notes.length}
+              </span>
+            </button>
+          ) : null}
+        </div>
+        <div className="header-status" role="group" aria-label="Состояние сессии">
+          {loading ? (
+            <span className="badge typing" data-testid="loading-badge">
+              загрузка…
             </span>
-          </button>
-        ) : null}
-        {shareMode && player.session ? (
-          <button
-            type="button"
-            className="comments-toggle"
-            onClick={() => setCommentsOpen(true)}
-            disabled={!replay}
-            aria-label={`Комментарии: ${comments.length}`}
-            title="Список комментариев к ссылке"
-            data-testid="comments-toggle"
-          >
-            <span aria-hidden="true">💬</span> Комментарии
-            <span className="count" data-testid="comments-count">
-              {comments.length}
+          ) : null}
+          {player.session?.reconstruction?.status === 'unavailable' ? (
+            <span
+              className="badge warn"
+              data-testid="reconstruction-unavailable-badge"
+              title={
+                player.session.reconstruction.reason ??
+                'git-снапшоты сессии недоступны, показан fallback по tool-вызовам'
+              }
+            >
+              история изменений недоступна
             </span>
-          </button>
-        ) : null}
-        {loading ? (
-          <span className="badge typing" data-testid="loading-badge">
-            загрузка…
-          </span>
-        ) : null}
-        {player.session?.reconstruction?.status === 'unavailable' ? (
-          <span
-            className="badge warn"
-            data-testid="reconstruction-unavailable-badge"
-            title={
-              player.session.reconstruction.reason ??
-              'git-снапшоты сессии недоступны, показан fallback по tool-вызовам'
-            }
-          >
-            история изменений недоступна
-          </span>
-        ) : null}
+          ) : null}
+        </div>
       </header>
 
       {shareMode ? null : <UpdateBanner update={appUpdate} />}

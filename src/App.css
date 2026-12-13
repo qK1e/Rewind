@@ -26,10 +26,26 @@
 .app-header {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--border);
   background: #0e1219;
+}
+
+.header-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.header-actions,
+.header-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .brand {
@@ -853,10 +869,68 @@
 .transport {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--border);
   background: #0d1119;
+}
+
+.transport-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Первичная группа: воспроизведение и таймлайн растягиваются. */
+.transport-playback {
+  flex: 1 1 340px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+/* Вторичные группы остаются компактными и переносятся целиком. */
+.transport-modes,
+.transport-speed {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.transport-modes {
+  gap: 6px;
+}
+
+.transport-speed {
+  gap: 8px;
+}
+
+/* Служебная граница между смысловыми группами панели. */
+.transport-group + .transport-group {
+  border-left: 1px solid var(--border-soft);
+  padding-left: 10px;
+}
+
+/* На узких экранах группы переносятся на отдельные строки, чтобы действия
+   оставались доступными без горизонтальной прокрутки. */
+@media (max-width: 720px) {
+  .session-meta {
+    margin-left: 0;
+    align-items: flex-start;
+  }
+
+  .header-actions {
+    margin-left: 0;
+  }
+
+  .transport-playback {
+    flex-basis: 100%;
+  }
+
+  .transport-group + .transport-group {
+    border-left: none;
+    padding-left: 0;
+  }
 }
 
 .transport.is-disabled {
