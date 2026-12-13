@@ -1560,6 +1560,48 @@
   color: var(--text);
 }
 
+.block-focus-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 12px;
+}
+
+.block-focus-nav-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.block-focus-nav-button:hover:not(:disabled),
+.block-focus-nav-button:focus-visible {
+  border-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.block-focus-nav-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.block-focus-position {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .block-focus-close,
 .dialog-close {
   margin-left: auto;

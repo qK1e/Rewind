@@ -4,6 +4,17 @@ import { stepNotes } from '../core/notes/notes'
 import { BlockContent } from './BlockContent'
 import { NoteThread } from './NoteThread'
 
+const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable="true"], .cm-editor'
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(EDITABLE_SELECTOR) !== null
+}
+
+export interface BlockFocusPosition {
+  current: number
+  total: number
+}
+
 export interface BlockFocusModalProps {
   event: SessionEvent
   conflict: boolean
@@ -13,6 +24,14 @@ export interface BlockFocusModalProps {
   onSaveNote?: (eventId: string, noteId: string | null, text: string) => void
   onDeleteNote?: (noteId: string) => void
   onClose: () => void
+  /** Позиция открытого блока в списке блоков. */
+  position?: BlockFocusPosition | null
+  canPrev?: boolean
+  canNext?: boolean
+  onPrev?: () => void
+  onNext?: () => void
+  /** Управление воспроизведением текущего блока (клавиша `space`). */
+  onTogglePlay?: () => void
 }
 
 function blockClassName(event: SessionEvent): string {
@@ -36,15 +55,27 @@ export function BlockFocusModal({
   onSaveNote,
   onDeleteNote,
   onClose,
+  position,
+  canPrev = false,
+  canNext = false,
+  onPrev,
+  onNext,
+  onTogglePlay,
 }: BlockFocusModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
+  const onPrevRef = useRef(onPrev)
+  const onNextRef = useRef(onNext)
+  const onTogglePlayRef = useRef(onTogglePlay)
 
   useEffect(() => {
     onCloseRef.current = onClose
-  }, [onClose])
+    onPrevRef.current = onPrev
+    onNextRef.current = onNext
+    onTogglePlayRef.current = onTogglePlay
+  })
 
   useEffect(() => {
     previousFocusRef.current =
@@ -57,6 +88,32 @@ export function BlockFocusModal({
         onCloseRef.current()
         return
       }
+
+      if (
+        keyEvent.key === 'ArrowLeft' ||
+        keyEvent.key === 'ArrowRight' ||
+        keyEvent.code === 'Space'
+      ) {
+        if (keyEvent.ctrlKey || keyEvent.altKey || keyEvent.metaKey) return
+        if (isEditableTarget(keyEvent.target)) return
+        if (keyEvent.key === 'ArrowLeft' && onPrevRef.current) {
+          keyEvent.preventDefault()
+          onPrevRef.current()
+          return
+        }
+        if (keyEvent.key === 'ArrowRight' && onNextRef.current) {
+          keyEvent.preventDefault()
+          onNextRef.current()
+          return
+        }
+        if (keyEvent.code === 'Space' && onTogglePlayRef.current) {
+          keyEvent.preventDefault()
+          onTogglePlayRef.current()
+          return
+        }
+        return
+      }
+
       if (keyEvent.key !== 'Tab') return
 
       const dialog = dialogRef.current
@@ -106,6 +163,9 @@ export function BlockFocusModal({
       />
     ) : null
 
+  const showNav = Boolean(onPrev || onNext)
+  const positionLabel = position ? `${position.current}/${position.total}` : '–/–'
+
   return (
     <div
       className="block-focus-overlay"
@@ -127,6 +187,39 @@ export function BlockFocusModal({
           <h2 id="block-focus-title" className="block-focus-title">
             Блок диалога
           </h2>
+          {showNav ? (
+            <div className="block-focus-nav" role="group" aria-label="Навигация по блокам">
+              <button
+                type="button"
+                className="block-focus-nav-button"
+                onClick={onPrev}
+                disabled={!canPrev}
+                title="Предыдущий блок (←)"
+                aria-keyshortcuts="ArrowLeft"
+                data-testid="block-focus-prev"
+              >
+                ‹
+              </button>
+              <span
+                className="block-focus-position"
+                aria-label={`Блок ${positionLabel}`}
+                data-testid="block-focus-position"
+              >
+                {positionLabel}
+              </span>
+              <button
+                type="button"
+                className="block-focus-nav-button"
+                onClick={onNext}
+                disabled={!canNext}
+                title="Следующий блок (→)"
+                aria-keyshortcuts="ArrowRight"
+                data-testid="block-focus-next"
+              >
+                ›
+              </button>
+            </div>
+          ) : null}
           <button
             ref={closeRef}
             type="button"

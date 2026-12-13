@@ -1089,6 +1089,27 @@ function App({ shareId = null }: { shareId?: string | null }) {
     [replay, focusMode, focusTimeline, pause, seekStep, bumpStepJump],
   )
 
+  const navigateStepTo = useCallback(
+    (index: number): boolean => {
+      if (!replay) return false
+      if (focusMode) {
+        const target = focusStartOf(focusTimeline, index)
+        if (target === null) return false
+        pause()
+        seekStep(target)
+        bumpStepJump()
+        return true
+      }
+      const step = replay.steps[index]
+      if (!step) return false
+      pause()
+      seekStep(step.startMs)
+      bumpStepJump()
+      return true
+    },
+    [replay, focusMode, focusTimeline, pause, seekStep, bumpStepJump],
+  )
+
   const toggleFocusEdits = useCallback(() => {
     if (!replay || !hasEdits) return
     pause()
@@ -1466,6 +1487,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
           highlightQuery={searchHighlight}
           highlightPhrase={searchExact}
           onStepSelect={selectStep}
+          onNavigateStep={navigateStepTo}
+          onTogglePlay={player.toggle}
           onPause={player.pause}
           onPlay={player.play}
           stepJumpToken={stepJumpToken}
