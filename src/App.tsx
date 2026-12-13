@@ -91,6 +91,8 @@ import { usePlayer } from './hooks/usePlayer'
 import { useDebouncedValue } from './hooks/useDebouncedValue'
 import { useSessionSearch } from './hooks/useSessionSearch'
 import { useFavorites } from './hooks/useFavorites'
+import { useShortenToolPaths } from './hooks/useShortenToolPaths'
+import { detectWorkspace } from './lib/toolPaths'
 import { useAppUpdate } from './hooks/useAppUpdate'
 import { useSharedSession } from './hooks/useSharedSession'
 import { useSharedComments } from './hooks/useSharedComments'
@@ -174,6 +176,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const commentsError =
     shareMode && sharedComments.state.kind === 'error' ? sharedComments.state.message : null
   const { favorites, toggleFavorite } = useFavorites(!shareMode)
+  const { shortenPaths, toggleShortenPaths } = useShortenToolPaths(!shareMode)
   const appUpdate = useAppUpdate()
   const appVersion = useAppVersion()
   const whatsNew = useWhatsNew(appVersion, CHANGELOG, !shareMode)
@@ -680,6 +683,10 @@ function App({ shareId = null }: { shareId?: string | null }) {
   )
   const hasEdits = focusTimeline.segments.length > 0
   const focusMode = focusEdits && hasEdits
+  const workspace = useMemo(
+    () => (player.session ? detectWorkspace(player.session) : undefined),
+    [player.session],
+  )
   const focusPoint = focusMode ? timeAt(focusTimeline, player.time) : null
   const focusFrontier = focusMode ? timeAt(focusTimeline, player.frontierTime) : null
   const activeIndex = focusMode
@@ -1435,6 +1442,24 @@ function App({ shareId = null }: { shareId?: string | null }) {
               </span>
             </button>
           ) : null}
+          {!shareMode && player.session ? (
+            <button
+              type="button"
+              className="notes-toggle paths-toggle"
+              onClick={toggleShortenPaths}
+              disabled={!replay}
+              aria-pressed={shortenPaths}
+              aria-label="Сокращать пути в карточках инструментов"
+              title={
+                shortenPaths
+                  ? 'Показывать полные пути в карточках инструментов'
+                  : 'Сокращать пути в карточках инструментов относительно рабочего пространства'
+              }
+              data-testid="shorten-paths-toggle"
+            >
+              <span aria-hidden="true">⇥</span> Пути
+            </button>
+          ) : null}
           {player.session ? (
             <button
               type="button"
@@ -1611,6 +1636,8 @@ function App({ shareId = null }: { shareId?: string | null }) {
           noteLimitReached={noteLimitReached}
           onSaveNote={saveStepNote}
           onDeleteNote={deleteNote}
+          workspace={workspace}
+          shortenPaths={shortenPaths}
           comments={shareMode ? comments : undefined}
           canComment={shareMode}
           commentLimitReached={commentLimitReached}

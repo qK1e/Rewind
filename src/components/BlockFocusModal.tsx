@@ -32,6 +32,10 @@ export interface BlockFocusModalProps {
   onCommentAuthorChange?: (value: string) => void
   onAddComment?: (target: NoteTarget, text: string) => Promise<unknown>
   onClose: () => void
+  /** Рабочее пространство сессии для сокращения путей в tool-карточках. */
+  workspace?: string
+  /** Сокращать ли пути в заголовке tool-карточки. */
+  shortenPaths?: boolean
   /** Позиция открытого блока в списке блоков. */
   position?: BlockFocusPosition | null
   canPrev?: boolean
@@ -69,6 +73,8 @@ export function BlockFocusModal({
   onCommentAuthorChange,
   onAddComment,
   onClose,
+  workspace,
+  shortenPaths,
   position,
   canPrev = false,
   canNext = false,
@@ -253,6 +259,8 @@ export function BlockFocusModal({
               conflict={conflict}
               fraction={1}
               noteCount={rowNotes.length}
+              workspace={workspace}
+              shortenPaths={shortenPaths}
               commentCount={rowComments.length}
             />
           </div>

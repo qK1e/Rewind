@@ -33,6 +33,10 @@ export interface ChatRowProps {
   onMeasure?: (id: string, index: number, height: number, element: HTMLElement) => void
   outputRef?: RefObject<HTMLPreElement | null>
   onOutputScroll?: () => void
+  /** Рабочее пространство сессии для сокращения путей в tool-карточках. */
+  workspace?: string
+  /** Сокращать ли пути в заголовке tool-карточки. */
+  shortenPaths?: boolean
 }
 
 /** Вложенные действия, клик по которым выполняет своё действие, а не разворот блока. */
@@ -70,6 +74,8 @@ export const ChatRow = memo(function ChatRow({
   onMeasure,
   outputRef,
   onOutputScroll,
+  workspace,
+  shortenPaths,
 }: ChatRowProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const hadSelectionRef = useRef(false)
@@ -240,6 +246,8 @@ export const ChatRow = memo(function ChatRow({
         onExpand={expand}
         outputRef={isActive ? outputRef : undefined}
         onOutputScroll={isActive ? onOutputScroll : undefined}
+        workspace={workspace}
+        shortenPaths={shortenPaths}
       />
       {noteThread}
       {commentThread}

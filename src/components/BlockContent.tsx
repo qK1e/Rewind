@@ -8,6 +8,7 @@ import { copyCodeText } from '../lib/clipboard'
 import { buildUnifiedDiff } from '../lib/diff'
 import { formatCost, sessionUsageParts } from '../lib/sessionMetrics'
 import { describeTool } from '../lib/toolInfo'
+import { shortenToolPath } from '../lib/toolPaths'
 import { MarkdownBody } from './MarkdownBody'
 
 export interface BlockContentProps {
@@ -21,6 +22,10 @@ export interface BlockContentProps {
   onExpand?: () => void
   outputRef?: RefObject<HTMLPreElement | null>
   onOutputScroll?: () => void
+  /** Рабочее пространство сессии для сокращения путей. */
+  workspace?: string
+  /** Сокращать ли пути в заголовке; по умолчанию включено. */
+  shortenPaths?: boolean
 }
 
 function renderHighlighted(
@@ -153,6 +158,8 @@ export function BlockContent({
   onExpand,
   outputRef,
   onOutputScroll,
+  workspace,
+  shortenPaths = true,
 }: BlockContentProps) {
   const toolInfo = useMemo(
     () => (event.kind === 'tool' ? describeTool(event.tool, event.patchChanges) : null),
@@ -217,6 +224,14 @@ export function BlockContent({
   if (event.kind !== 'tool') return null
 
   const info = toolInfo!
+  const fullTarget = info.target
+  const target =
+    shortenPaths && info.targetPath ? shortenToolPath(fullTarget, workspace) : fullTarget
+  const fullDetail = info.detail
+  const detail =
+    shortenPaths && info.detailPath && fullDetail
+      ? shortenToolPath(fullDetail, workspace)
+      : fullDetail
   const output = event.output ? revealText(event.output, fraction) : ''
   const cellDiff =
     event.tool.name === 'notebook_edit' &&
@@ -247,12 +262,12 @@ export function BlockContent({
           {expand}
         </span>
       </div>
-      {info.target ? (
-        <code className="tool-target" title={info.target} data-testid="tool-target">
-          {info.target}
+      {fullTarget ? (
+        <code className="tool-target" title={fullTarget} data-testid="tool-target">
+          {target}
         </code>
       ) : null}
-      {info.detail ? <div className="tool-detail">{info.detail}</div> : null}
+      {detail ? <div className="tool-detail" title={fullDetail}>{detail}</div> : null}
       {cellDiff ? (
         <pre className="tool-output tool-cell-diff">
           {renderHighlighted(cellDiff, highlightQuery, highlightPhrase)}

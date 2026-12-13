@@ -43,6 +43,59 @@ function render(event: SessionEvent, props: Partial<Parameters<typeof BlockConte
   })
 }
 
+const readEvent: SessionEvent = {
+  id: 'tool-read',
+  ts: 0,
+  kind: 'tool',
+  callId: 'call-read',
+  tool: { name: 'read_file', path: 'C:/work/app/src/a.ts' },
+  status: 'completed',
+}
+
+const bashWorkdirEvent: SessionEvent = {
+  id: 'tool-bash',
+  ts: 0,
+  kind: 'tool',
+  callId: 'call-bash',
+  tool: { name: 'bash', command: 'npm test', workdir: 'C:/work/app/packages/web' },
+  status: 'completed',
+}
+
+describe('BlockContent tool paths', () => {
+  it('shortens a path target and keeps the full path in the title', () => {
+    render(readEvent, { workspace: 'C:/work/app' })
+
+    const target = container.querySelector('.tool-target')
+    expect(target?.textContent).toBe('src/a.ts')
+    expect(target?.getAttribute('title')).toBe('C:/work/app/src/a.ts')
+  })
+
+  it('shows the full path when shortening is disabled', () => {
+    render(readEvent, { workspace: 'C:/work/app', shortenPaths: false })
+
+    const target = container.querySelector('.tool-target')
+    expect(target?.textContent).toBe('C:/work/app/src/a.ts')
+    expect(target?.getAttribute('title')).toBe('C:/work/app/src/a.ts')
+  })
+
+  it('leaves a non-path target untouched and shortens the workdir detail', () => {
+    render(bashWorkdirEvent, { workspace: 'C:/work/app' })
+
+    const target = container.querySelector('.tool-target')
+    const detail = container.querySelector('.tool-detail')
+    expect(target?.textContent).toBe('npm test')
+    expect(target?.getAttribute('title')).toBe('npm test')
+    expect(detail?.textContent).toBe('packages/web')
+    expect(detail?.getAttribute('title')).toBe('C:/work/app/packages/web')
+  })
+
+  it('leaves the path unchanged without a workspace', () => {
+    render(readEvent)
+
+    expect(container.querySelector('.tool-target')?.textContent).toBe('C:/work/app/src/a.ts')
+  })
+})
+
 describe('BlockContent: показ команды tool-вызова', () => {
   it('показывает длинную команду целиком, а не только в title', () => {
     const command =
