@@ -10,6 +10,11 @@ export function generateDeleteToken(): string {
   return randomBytes(32).toString('base64url')
 }
 
+/** Идентификатор комментария: 9 случайных байт в base64url, безопасен для URL. */
+export function generateCommentId(): string {
+  return randomBytes(9).toString('base64url')
+}
+
 export function hashDeleteToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex')
 }

@@ -20,6 +20,8 @@ interface TransportBarProps {
   frontierTime: number
   totalMs: number
   playing: boolean
+  /** Воспроизведение остановлено на конце таймлайна. */
+  ended: boolean
   speed: number
   disabled: boolean
   stepPosition: StepPosition | null
@@ -77,6 +79,7 @@ export function TransportBar({
   frontierTime,
   totalMs,
   playing,
+  ended,
   speed,
   disabled,
   stepPosition,
@@ -149,7 +152,13 @@ export function TransportBar({
         className="play-button"
         onClick={onToggle}
         disabled={disabled}
-        title={playing ? 'Пауза' : 'Воспроизвести'}
+        title={
+          playing
+            ? 'Пауза'
+            : ended
+              ? 'Воспроизведение завершено. Начать заново — кнопка ↺'
+              : 'Воспроизвести'
+        }
         data-testid="play-toggle"
       >
         {playing ? '❚❚' : '▶'}

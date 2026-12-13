@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -25,6 +26,18 @@ struct SessionDetail {
     directory: String,
     time_created: i64,
     time_updated: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_input: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_output: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_reasoning: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_cache_read: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_cache_write: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -123,6 +136,10 @@ pub struct SessionDelta {
 const LEGACY_LIST_SQL: &str = "select id, title, directory, time_created, time_updated \
      from session order by time_updated desc";
 
+const V2_ONLY_LIST_SQL: &str = "select id, coalesce(title, ''), directory, time_created, time_updated \
+     from session_v2 where time_archived is null \
+     order by 5 desc";
+
 const V2_LIST_SQL: &str = "select id, coalesce(title, ''), directory, time_created, time_updated \
      from session_v2 where time_archived is null \
      union all \
@@ -197,6 +214,17 @@ fn has_v2_schema(connection: &Connection) -> Result<bool, String> {
     Ok(count == 3)
 }
 
+fn table_exists(connection: &Connection, name: &str) -> Result<bool, String> {
+    let count: i64 = connection
+        .query_row(
+            "select count(*) from sqlite_master where type = 'table' and name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    Ok(count > 0)
+}
+
 fn query_sessions(connection: &Connection, sql: &str) -> Result<Vec<SessionSummary>, String> {
     let mut statement = connection.prepare(sql).map_err(db_error)?;
     let rows = statement
@@ -236,6 +264,74 @@ fn load_session_detail(
                 directory: row.get(3)?,
                 time_created: row.get(4)?,
                 time_updated: row.get(5)?,
+                tokens_input: None,
+                tokens_output: None,
+                tokens_reasoning: None,
+                tokens_cache_read: None,
+                tokens_cache_write: None,
+                cost: None,
+            })
+        })
+        .optional()
+        .map_err(db_error)
+}
+
+/// Колонки расхода v2, добавленные в схему позже: старые базы их не имеют.
+const USAGE_COLUMNS: [&str; 6] = [
+    "tokens_input",
+    "tokens_output",
+    "tokens_reasoning",
+    "tokens_cache_read",
+    "tokens_cache_write",
+    "cost",
+];
+
+fn session_v2_columns(connection: &Connection) -> Result<HashSet<String>, String> {
+    let mut statement = connection
+        .prepare("pragma table_info(session_v2)")
+        .map_err(db_error)?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(db_error)?;
+    let mut columns = HashSet::new();
+    for row in rows {
+        columns.insert(row.map_err(db_error)?);
+    }
+    Ok(columns)
+}
+
+/// Деталь v2 вместе с итоговым расходом из `session_v2`.
+/// Колонки расхода появились в схеме позже, поэтому отсутствующие подменяются
+/// `null`: старая база загружается без расхода, а не падает.
+fn load_v2_session_detail(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Option<SessionDetail>, String> {
+    let columns = session_v2_columns(connection)?;
+    let mut select = String::from(
+        "id, project_id, coalesce(title, ''), directory, time_created, time_updated",
+    );
+    for name in USAGE_COLUMNS {
+        select.push_str(", ");
+        select.push_str(if columns.contains(name) { name } else { "null" });
+    }
+    let sql = format!("select {select} from session_v2 where id = ?1");
+
+    connection
+        .query_row(&sql, [session_id], |row| {
+            Ok(SessionDetail {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                title: row.get(2)?,
+                directory: row.get(3)?,
+                time_created: row.get(4)?,
+                time_updated: row.get(5)?,
+                tokens_input: row.get(6)?,
+                tokens_output: row.get(7)?,
+                tokens_reasoning: row.get(8)?,
+                tokens_cache_read: row.get(9)?,
+                tokens_cache_write: row.get(10)?,
+                cost: row.get(11)?,
             })
         })
         .optional()
@@ -246,10 +342,13 @@ fn load_legacy_session(
     connection: &Connection,
     session_id: &str,
 ) -> Result<RawSession, String> {
+    if !table_exists(connection, "session")? {
+        return Err(format!("session {session_id} not found"));
+    }
     let session = load_session_detail(connection, session_id, "session")?
         .ok_or_else(|| format!("session {session_id} not found"))?;
 
-    let messages = {
+    let messages = if table_exists(connection, "message")? {
         let mut statement = connection
             .prepare(
                 "select id, time_created, data from message \
@@ -274,9 +373,11 @@ fn load_legacy_session(
             messages.push(row.map_err(db_error)?);
         }
         messages
+    } else {
+        Vec::new()
     };
 
-    let parts = {
+    let parts = if table_exists(connection, "part")? {
         let mut statement = connection
             .prepare(
                 "select id, message_id, time_created, data from part \
@@ -301,6 +402,8 @@ fn load_legacy_session(
             parts.push(row.map_err(db_error)?);
         }
         parts
+    } else {
+        Vec::new()
     };
 
     Ok(RawSession {
@@ -369,7 +472,7 @@ fn load_v2_session(
     connection: &Connection,
     session_id: &str,
 ) -> Result<Option<RawSession>, String> {
-    let Some(session) = load_session_detail(connection, session_id, "session_v2")? else {
+    let Some(session) = load_v2_session_detail(connection, session_id)? else {
         return Ok(None);
     };
 
@@ -451,7 +554,12 @@ fn load_v2_session(
 pub fn opencode_list_sessions() -> Result<Vec<SessionSummary>, String> {
     let connection = connect()?;
     if has_v2_schema(&connection)? {
-        query_sessions(&connection, V2_LIST_SQL)
+        let sql = if table_exists(&connection, "session")? {
+            V2_LIST_SQL
+        } else {
+            V2_ONLY_LIST_SQL
+        };
+        query_sessions(&connection, sql)
     } else {
         query_sessions(&connection, LEGACY_LIST_SQL)
     }
@@ -726,7 +834,7 @@ pub fn opencode_load_session_since(
                     return Ok(raw_to_delta(raw, true));
                 }
             } else {
-                let session = load_session_detail(&connection, &session_id, "session_v2")?
+                let session = load_v2_session_detail(&connection, &session_id)?
                     .ok_or_else(|| format!("source-unavailable: session {session_id} not found"))?;
                 let cursor = since.time_updated.max(since.max_updated);
                 let messages = load_v2_message_rows(&connection, &session_id, cursor)?;
@@ -856,6 +964,83 @@ mod tests {
                     directory text not null,
                     time_created integer not null,
                     time_updated integer not null,
+                    time_archived integer,
+                    tokens_input integer default 0 not null,
+                    tokens_output integer default 0 not null,
+                    tokens_reasoning integer default 0 not null,
+                    tokens_cache_read integer default 0 not null,
+                    tokens_cache_write integer default 0 not null,
+                    cost real default 0 not null
+                );
+                create table session_message (
+                    id text primary key,
+                    session_id text not null,
+                    type text not null,
+                    seq integer not null,
+                    time_created integer not null,
+                    time_updated integer not null,
+                    data text not null
+                );
+                create table session_part (
+                    message_id text not null,
+                    session_id text not null,
+                    ordinal integer not null,
+                    type text not null,
+                    call_id text,
+                    time_created integer not null,
+                    time_updated integer not null,
+                    data text not null,
+                    primary key(message_id, ordinal)
+                );",
+            )
+            .unwrap();
+
+        connection
+            .execute_batch(
+                "insert into session_v2 (id, project_id, title, directory, time_created, time_updated, time_archived) values
+                    ('s-new', 'project-v2', 'New session', 'C:/work', 1, 30, null),
+                    ('s-archived', 'project-v2', 'Archived', 'C:/work', 1, 25, 5),
+                    ('s-old', 'project-v2', 'Old session', 'C:/work', 1, 20, null);
+                update session_v2 set tokens_input = 100, tokens_output = 20,
+                    tokens_reasoning = 3, tokens_cache_read = 40, tokens_cache_write = 2,
+                    cost = 0.5 where id = 's-new';
+                insert into session values
+                    ('s-old', 'project-v2', 'Old legacy copy', 'C:/work', 1, 20),
+                    ('s-legacy', 'project-legacy', 'Legacy only', 'C:/work', 1, 10);
+                insert into session_message values
+                    ('m-user', 's-new', 'user', 0, 2, 2, '{\"text\":\"hello\",\"time\":{\"created\":2}}'),
+                    ('m-loc', 's-new', 'location-switched', 2, 200, 200, '{\"previous\":{\"location\":{\"directory\":\"C:/work\"}},\"location\":{\"directory\":\"C:/work/wt/fix-app\"}}'),
+                    ('m-asst', 's-new', 'assistant', 1, 3, 5, '{\"content\":[],\"snapshot\":{\"start\":\"tree-a\",\"end\":\"tree-b\",\"files\":[\"src/a.ts\"]}}'),
+                    ('m-loc-back', 's-new', 'location-switched', 3, 300, 300, '{\"time\":320,\"previous\":{\"location\":{\"directory\":\"C:/work/wt/fix-app\"}},\"location\":{\"directory\":\"C:/work\"}}'),
+                    ('m-old-user', 's-old', 'user', 0, 2, 2, '{\"text\":\"old hello\",\"time\":{\"created\":2}}'),
+                    ('m-old-asst', 's-old', 'assistant', 1, 3, 4, '{\"content\":[{\"type\":\"text\",\"text\":\"inline answer\"}],\"snapshot\":{\"start\":\"tree-old-a\",\"end\":\"tree-old-b\",\"files\":[\"src/old.ts\"]}}'),
+                    ('m-legacy', 's-legacy', 'user', 0, 7, 7, '{\"role\":\"user\"}');
+                insert into session_part values
+                    ('m-asst', 's-new', 0, 'text', null, 4, 4, '{\"type\":\"text\",\"text\":\"hi\"}'),
+                    ('m-asst', 's-new', 1, 'tool', 'call-1', 5, 5, '{\"type\":\"tool\",\"id\":\"call-1\",\"name\":\"write\",\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"src/a.ts\",\"content\":\"x\"},\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]},\"time\":{\"created\":5,\"completed\":6}}');
+                insert into message values ('m-legacy', 's-legacy', 7, '{\"role\":\"user\"}');
+                insert into part values ('p-legacy', 's-legacy', 'm-legacy', 7, '{\"type\":\"text\",\"text\":\"legacy\"}');",
+            )
+            .unwrap();
+
+        db
+    }
+
+    /// База со свежей схемой opencode: только v2-таблицы, устаревшей `session` нет.
+    fn write_v2_only_fixture(name: &str) -> PathBuf {
+        let dir = fixture_dir(name);
+        let db = dir.join("opencode.db");
+        let connection = Connection::open(&db).unwrap();
+
+        connection
+            .execute_batch(
+                "create table session_v2 (
+                    id text primary key,
+                    project_id text not null,
+                    title text,
+                    directory text not null,
+                    time_created integer not null,
+                    time_updated integer not null,
                     time_archived integer
                 );
                 create table session_message (
@@ -887,22 +1072,8 @@ mod tests {
                     ('s-new', 'project-v2', 'New session', 'C:/work', 1, 30, null),
                     ('s-archived', 'project-v2', 'Archived', 'C:/work', 1, 25, 5),
                     ('s-old', 'project-v2', 'Old session', 'C:/work', 1, 20, null);
-                insert into session values
-                    ('s-old', 'project-v2', 'Old legacy copy', 'C:/work', 1, 20),
-                    ('s-legacy', 'project-legacy', 'Legacy only', 'C:/work', 1, 10);
                 insert into session_message values
-                    ('m-user', 's-new', 'user', 0, 2, 2, '{\"text\":\"hello\",\"time\":{\"created\":2}}'),
-                    ('m-loc', 's-new', 'location-switched', 2, 200, 200, '{\"previous\":{\"location\":{\"directory\":\"C:/work\"}},\"location\":{\"directory\":\"C:/work/wt/fix-app\"}}'),
-                    ('m-asst', 's-new', 'assistant', 1, 3, 5, '{\"content\":[],\"snapshot\":{\"start\":\"tree-a\",\"end\":\"tree-b\",\"files\":[\"src/a.ts\"]}}'),
-                    ('m-loc-back', 's-new', 'location-switched', 3, 300, 300, '{\"time\":320,\"previous\":{\"location\":{\"directory\":\"C:/work/wt/fix-app\"}},\"location\":{\"directory\":\"C:/work\"}}'),
-                    ('m-old-user', 's-old', 'user', 0, 2, 2, '{\"text\":\"old hello\",\"time\":{\"created\":2}}'),
-                    ('m-old-asst', 's-old', 'assistant', 1, 3, 4, '{\"content\":[{\"type\":\"text\",\"text\":\"inline answer\"}],\"snapshot\":{\"start\":\"tree-old-a\",\"end\":\"tree-old-b\",\"files\":[\"src/old.ts\"]}}'),
-                    ('m-legacy', 's-legacy', 'user', 0, 7, 7, '{\"role\":\"user\"}');
-                insert into session_part values
-                    ('m-asst', 's-new', 0, 'text', null, 4, 4, '{\"type\":\"text\",\"text\":\"hi\"}'),
-                    ('m-asst', 's-new', 1, 'tool', 'call-1', 5, 5, '{\"type\":\"tool\",\"id\":\"call-1\",\"name\":\"write\",\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"src/a.ts\",\"content\":\"x\"},\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]},\"time\":{\"created\":5,\"completed\":6}}');
-                insert into message values ('m-legacy', 's-legacy', 7, '{\"role\":\"user\"}');
-                insert into part values ('p-legacy', 's-legacy', 'm-legacy', 7, '{\"type\":\"text\",\"text\":\"legacy\"}');",
+                    ('m-user', 's-new', 'user', 0, 2, 2, '{\"text\":\"hello\",\"time\":{\"created\":2}}');",
             )
             .unwrap();
 
@@ -978,6 +1149,46 @@ mod tests {
     }
 
     #[test]
+    fn lists_v2_sessions_when_legacy_table_is_absent() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let db = write_v2_only_fixture("v2-only-list");
+        let _env = use_database(&db);
+
+        let sessions = opencode_list_sessions().unwrap();
+        let ids: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(ids, vec!["s-new", "s-old"]);
+        assert!(sessions.iter().all(|session| session.id != "s-archived"));
+
+        drop(_env);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
+    fn loads_v2_session_when_legacy_table_is_absent() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let db = write_v2_only_fixture("v2-only-load");
+        let _env = use_database(&db);
+
+        let raw = opencode_load_session("s-new".to_string()).unwrap();
+        assert_eq!(raw.schema, "v2");
+        assert_eq!(raw.session.project_id, "project-v2");
+        assert_eq!(raw.messages.len(), 1);
+        // Схема без колонок расхода загружается без них, а не падает.
+        assert!(raw.session.tokens_input.is_none());
+        assert!(raw.session.cost.is_none());
+
+        let error = match opencode_load_session("missing".to_string()) {
+            Ok(_) => panic!("expected missing session to fail"),
+            Err(error) => error,
+        };
+        assert!(error.contains("not found"), "{error}");
+        assert!(!error.contains("no such table"), "{error}");
+
+        drop(_env);
+        let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    #[test]
     fn loads_v2_session_and_falls_back_to_legacy() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let db = write_v2_fixture("v2-load");
@@ -1005,6 +1216,13 @@ mod tests {
             .iter()
             .all(|message| message.message_type.as_deref() != Some("location-switched")));
 
+        assert_eq!(raw.session.tokens_input, Some(100));
+        assert_eq!(raw.session.tokens_output, Some(20));
+        assert_eq!(raw.session.tokens_reasoning, Some(3));
+        assert_eq!(raw.session.tokens_cache_read, Some(40));
+        assert_eq!(raw.session.tokens_cache_write, Some(2));
+        assert_eq!(raw.session.cost, Some(0.5));
+
         let payload = serde_json::to_value(&raw).unwrap();
         assert_eq!(payload["schema"], "v2");
         assert_eq!(payload["messages"][1]["type"], "assistant");
@@ -1012,6 +1230,8 @@ mod tests {
         assert_eq!(payload["locations"][0]["from"], "C:/work");
         assert_eq!(payload["locations"][1]["to"], "C:/work");
         assert_eq!(payload["locations"][1]["time"], 320);
+        assert_eq!(payload["session"]["tokens_input"], 100);
+        assert_eq!(payload["session"]["cost"], 0.5);
 
         let old = opencode_load_session("s-old".to_string()).unwrap();
         assert_eq!(old.schema, "v2");
@@ -1030,6 +1250,8 @@ mod tests {
         let legacy_payload = serde_json::to_value(&legacy).unwrap();
         assert_eq!(legacy_payload["schema"], "v1");
         assert!(legacy_payload["messages"][0].get("type").is_none());
+        assert!(legacy.session.tokens_input.is_none());
+        assert!(legacy_payload["session"].get("tokens_input").is_none());
 
         drop(_env);
         let _ = std::fs::remove_dir_all(db.parent().unwrap());

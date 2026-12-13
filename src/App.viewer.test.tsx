@@ -17,6 +17,15 @@ vi.mock('./hooks/useSharedSession', () => ({
   useSharedSession: () => ({ state: sharedMock.state, retry: sharedMock.retry }),
 }))
 
+vi.mock('./hooks/useSharedComments', () => ({
+  useSharedComments: () => ({
+    state: { kind: 'ready', comments: [] },
+    retry: () => {},
+    addComment: () => Promise.resolve(),
+    sending: false,
+  }),
+}))
+
 vi.mock('./components/TerminalPanel', () => ({
   TerminalPanel: () => null,
 }))
@@ -45,6 +54,25 @@ const READY = {
   },
 }
 
+const READY_WITH_NOTES = {
+  ...READY,
+  prepared: {
+    ...READY.prepared,
+    session: {
+      ...SESSION,
+      notes: [
+        {
+          id: 'n1',
+          target: { kind: 'step', eventId: 'e1' },
+          text: 'заметка',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    },
+  },
+}
+
 let container: HTMLDivElement
 let root: Root
 
@@ -58,6 +86,14 @@ function render(): void {
   act(() => {
     root.render(<App shareId={'a'.repeat(22)} />)
   })
+}
+
+function expectNoPublishEntryPoints(): void {
+  expect(container.querySelector('[data-testid="share-session"]')).toBeNull()
+  expect(container.querySelector('[data-testid="share-dialog"]')).toBeNull()
+  expect(container.querySelector('[data-testid="share-publish"]')).toBeNull()
+  expect(container.querySelector('[data-testid="export-session"]')).toBeNull()
+  expect(container.querySelector('.session-share')).toBeNull()
 }
 
 beforeEach(() => {
@@ -87,12 +123,20 @@ describe('App в режиме просмотра ссылки', () => {
     )
 
     expect(container.querySelector('.session-picker')).toBeNull()
-    expect(container.querySelector('[data-testid="share-session"]')).toBeNull()
-    expect(container.querySelector('[data-testid="export-session"]')).toBeNull()
     expect(container.querySelector('[data-testid="live-toggle"]')).toBeNull()
     expect(container.querySelector('.session-heading-favorite')).toBeNull()
     expect(container.querySelector('.update-banner')).toBeNull()
     expect(container.querySelector('.onboarding')).toBeNull()
+    expectNoPublishEntryPoints()
+  })
+
+  it('не показывает публикацию в просмотре сессии с заметками', async () => {
+    sharedMock.state = READY_WITH_NOTES
+    render()
+    await flush()
+
+    expect(container.querySelector('[data-testid="notes-count"]')?.textContent).toBe('1')
+    expectNoPublishEntryPoints()
   })
 
   it('не пишет в localStorage получателя', async () => {
@@ -107,6 +151,7 @@ describe('App в режиме просмотра ссылки', () => {
     render()
 
     expect(container.querySelector('[data-testid="share-viewer-loading"]')).not.toBeNull()
+    expectNoPublishEntryPoints()
   })
 
   it('показывает сетевую ошибку и повторяет запрос', async () => {
@@ -118,5 +163,33 @@ describe('App в режиме просмотра ссылки', () => {
       container.querySelector<HTMLButtonElement>('[data-testid="share-viewer-retry"]')!.click(),
     )
     expect(sharedMock.retry).toHaveBeenCalledTimes(1)
+    expectNoPublishEntryPoints()
+  })
+
+  it('не показывает публикацию для истёкшей ссылки', async () => {
+    sharedMock.state = { kind: 'expired' }
+    render()
+    await flush()
+
+    expect(container.querySelector('[data-testid="share-viewer-expired"]')).not.toBeNull()
+    expectNoPublishEntryPoints()
+  })
+
+  it('не показывает публикацию для ненайденной ссылки', async () => {
+    sharedMock.state = { kind: 'not_found' }
+    render()
+    await flush()
+
+    expect(container.querySelector('[data-testid="share-viewer-not-found"]')).not.toBeNull()
+    expectNoPublishEntryPoints()
+  })
+
+  it('не показывает публикацию для повреждённой публикации', async () => {
+    sharedMock.state = { kind: 'invalid' }
+    render()
+    await flush()
+
+    expect(container.querySelector('[data-testid="share-viewer-invalid"]')).not.toBeNull()
+    expectNoPublishEntryPoints()
   })
 })
