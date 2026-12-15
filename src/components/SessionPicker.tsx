@@ -35,6 +35,7 @@ interface SessionPickerProps {
   onDemo: () => void
   onOpenFile: () => void
   onSelectSession: (key: string) => void
+  onRefreshSessions: () => void
 }
 
 type Row =
@@ -107,6 +108,7 @@ export function SessionPicker({
   onDemo,
   onOpenFile,
   onSelectSession,
+  onRefreshSessions,
 }: SessionPickerProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -122,6 +124,8 @@ export function SessionPicker({
   const [viewportHeight, setViewportHeight] = useState(420)
   const listRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  // Позиция прокрутки, которую нужно вернуть после завершения обновления.
+  const scrollRestoreRef = useRef<number | null>(null)
 
   const close = useCallback(() => {
     setOpen(false)
@@ -149,6 +153,13 @@ export function SessionPicker({
     resetListing()
     setOpen(true)
   }
+
+  const handleRefresh = useCallback(() => {
+    if (sessionsLoading) return
+    const list = listRef.current
+    scrollRestoreRef.current = list ? list.scrollTop : scrollTop
+    onRefreshSessions()
+  }, [sessionsLoading, onRefreshSessions, scrollTop])
 
   const chooseSource = (source: SessionSourceFilter) => {
     setSourceFilter(source)
@@ -464,6 +475,20 @@ export function SessionPicker({
     }
   }, [open, activeSessionIndex, layout, sessionRowIndices])
 
+  // Обновление списка не должно менять положение прокрутки: возвращаем её после
+  // завершения чтения. Эффект объявлен после автопрокрутки к активной строке,
+  // чтобы восстановление шло последним.
+  useEffect(() => {
+    if (sessionsLoading) return
+    const target = scrollRestoreRef.current
+    if (target === null) return
+    scrollRestoreRef.current = null
+    const list = listRef.current
+    if (!list) return
+    list.scrollTop = target
+    setScrollTop(target)
+  }, [sessionsLoading])
+
   useEffect(() => {
     if (!open) return
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -632,14 +657,37 @@ export function SessionPicker({
                   {subtitle}
                 </span>
               </div>
-              <button
-                type="button"
-                className="ghost-button"
-                onClick={close}
-                aria-label="Закрыть"
-              >
-                ×
-              </button>
+              <div className="session-modal-actions">
+                {sessionsLoading && sessions.length > 0 ? (
+                  <span
+                    className="session-refreshing"
+                    data-testid="sessions-refreshing"
+                    role="status"
+                  >
+                    <span className="session-spinner session-spinner-inline" aria-hidden="true" />
+                    Обновляем…
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className="session-refresh"
+                  onClick={handleRefresh}
+                  disabled={sessionsLoading}
+                  aria-label="Обновить список сессий"
+                  title="Обновить список сессий"
+                  data-testid="refresh-sessions"
+                >
+                  <span aria-hidden="true">⟳</span>
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={close}
+                  aria-label="Закрыть"
+                >
+                  ×
+                </button>
+              </div>
             </div>
 
             <input

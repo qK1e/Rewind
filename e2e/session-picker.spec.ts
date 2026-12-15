@@ -355,3 +355,60 @@ test('filters by project, combines it with favorites and resets filters', async 
     dialog.locator('.session-chip', { hasText: 'Избранное' }),
   ).toContainText('1')
 })
+
+test('finds a new session after refreshing without restarting the app', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let count = 3
+    const rows = (total: number) =>
+      Array.from({ length: total }, (_, index) => ({
+        id: `thread-${index + 1}`,
+        path: `C:\\Users\\user\\.codex\\sessions\\rollout-${index + 1}.jsonl`,
+        title: `Session ${index + 1}`,
+        directory: 'C:\\work\\project',
+        createdAt: 1_700_000_000_000 + index * 1_000,
+        updatedAt: 1_700_000_000_000 + index * 1_000,
+        origin: { platform: 'windows' },
+      }))
+    ;(
+      window as unknown as { __REWIND_E2E_ADD_SESSION__: () => void }
+    ).__REWIND_E2E_ADD_SESSION__ = () => {
+      count += 1
+    }
+    ;(
+      window as unknown as { __TAURI_INTERNALS__: unknown }
+    ).__TAURI_INTERNALS__ = {
+      invoke: async (command: string) => {
+        if (command === 'opencode_list_sessions') return []
+        if (command === 'codex_list_sessions') return rows(count)
+        throw new Error(`unexpected command ${command}`)
+      },
+      transformCallback: () => 1,
+      unregisterCallback: () => {},
+    }
+  })
+
+  await page.goto('/')
+  await expect(page.getByTestId('open-sessions')).toHaveText('Сессии (3)')
+
+  await page.getByTestId('open-sessions').click()
+  const dialog = page.getByRole('dialog', { name: 'Выбор сессии' })
+  await expect(dialog.locator('.session-row')).toHaveCount(3)
+  await expect(dialog.getByTestId('refresh-sessions')).toBeVisible()
+
+  // В источнике появляется новая сессия после запуска приложения.
+  await page.evaluate(() =>
+    (
+      window as unknown as { __REWIND_E2E_ADD_SESSION__: () => void }
+    ).__REWIND_E2E_ADD_SESSION__(),
+  )
+  await dialog.getByTestId('refresh-sessions').click()
+
+  await expect(dialog.locator('.session-row')).toHaveCount(4)
+  await expect(dialog.locator('.session-row', { hasText: 'Session 4' })).toBeVisible()
+  await expect(dialog.locator('.session-modal-subtitle')).toHaveText(
+    '4 локальных сессий',
+  )
+  await expect(page.getByTestId('open-sessions')).toHaveText('Сессии (4)')
+})
