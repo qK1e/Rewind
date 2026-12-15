@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReplayStep } from '../core/engine/replay'
 import { isConsoleStep, revealFraction } from '../core/engine/replay'
-import type { Comment, Note, NoteTarget, SessionEvent } from '../core/model'
+import type {
+  Comment,
+  Note,
+  NoteTarget,
+  SessionEvent,
+  SessionModelSwitch,
+} from '../core/model'
 import { isNearBottom, scrollToBottom } from '../lib/scroll'
 import { windowRange } from '../lib/windowRange'
 import { BlockFocusModal } from './BlockFocusModal'
@@ -59,6 +65,8 @@ interface ChatPanelProps {
   workspace?: string
   /** Сокращать ли пути в заголовке tool-карточки. */
   shortenPaths?: boolean
+  /** Метки переключения модели, привязанные к индексу шага. */
+  modelMarkers?: ReadonlyMap<number, SessionModelSwitch[]>
 }
 
 interface PendingMeasurement {
@@ -98,6 +106,7 @@ export function ChatPanel({
   onSeekToNew,
   workspace,
   shortenPaths,
+  modelMarkers,
 }: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
@@ -451,6 +460,7 @@ export function ChatPanel({
         fraction={fraction}
         highlightQuery={highlightQuery}
         highlightPhrase={highlightPhrase}
+        markers={modelMarkers?.get(row.index)}
         notes={notes}
         noteReadOnly={noteReadOnly}
         noteLimitReached={noteLimitReached}

@@ -11,6 +11,7 @@ import {
   type FileViewMode,
 } from './components/FileHistoryControls'
 import { FileTree } from './components/FileTree'
+import { ModelsDialog } from './components/ModelsDialog'
 import { NotesDialog } from './components/NotesDialog'
 import { SearchDialog } from './components/SearchDialog'
 import { SessionPicker } from './components/SessionPicker'
@@ -40,7 +41,7 @@ import {
   writeRevealChunk,
   writeRevealContent,
 } from './core/engine/typing'
-import type { Comment, Note, NoteTarget, SessionMeta } from './core/model'
+import type { Comment, Note, NoteTarget, SessionMeta, SessionModelSwitch } from './core/model'
 import {
   searchSession,
   type SearchHit,
@@ -114,7 +115,8 @@ import {
   fileCommentCounts,
 } from './core/comments/comments'
 import { bundledChangelog } from './lib/changelog'
-import { sessionKey, sessionModelLabel, sessionSourceLabel } from './lib/sessionList'
+import { sessionKey, sessionModelLabel, sessionModelTitle, sessionSourceLabel } from './lib/sessionList'
+import { buildModelSegments, modelTimeline } from './lib/modelSegments'
 import { sessionMetricsLabel } from './lib/sessionMetrics'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
 
@@ -204,6 +206,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const [notes, setNotes] = useState<Note[]>([])
   const [notesOpen, setNotesOpen] = useState(false)
   const [commentsOpen, setCommentsOpen] = useState(false)
+  const [modelsOpen, setModelsOpen] = useState(false)
   const [commentAuthor, setCommentAuthor] = useState('')
   const [notesStorageError, setNotesStorageError] = useState<string | null>(null)
   const notesRef = useRef<Note[]>([])
@@ -674,6 +677,12 @@ function App({ shareId = null }: { shareId?: string | null }) {
         : '',
     [player.session, replay],
   )
+  const modelLabel = player.session ? sessionModelLabel(player.session) : ''
+  const modelTitle = player.session ? sessionModelTitle(player.session) : ''
+  const modelSegments = useMemo(
+    () => (player.session && replay ? buildModelSegments(player.session, replay.steps) : []),
+    [player.session, replay],
+  )
   const focusTimeline = useMemo(
     () =>
       replay
@@ -762,6 +771,23 @@ function App({ shareId = null }: { shareId?: string | null }) {
       step: replay.steps[segment.realIndex],
     }))
   }, [replay, focusMode, focusTimeline])
+
+  // Метки моделей привязываются к шагу по времени: исходная — к самому началу
+  // ленты, каждая смена — к первому шагу (или правке), начиная с которого она
+  // активна. В режиме «Только правки» метка встаёт перед первой правкой сегмента.
+  const modelMarkers = useMemo(() => {
+    const byStep = new Map<number, SessionModelSwitch[]>()
+    const timeline = player.session ? modelTimeline(player.session) : []
+    if (timeline.length === 0 || rows.length === 0) return byStep
+    for (const marker of timeline) {
+      const target =
+        rows.find((row) => row.step.event.ts >= marker.ts) ?? rows[rows.length - 1]
+      const list = byStep.get(target.index)
+      if (list) list.push(marker)
+      else byStep.set(target.index, [marker])
+    }
+    return byStep
+  }, [player.session, rows])
   const searchAllowedSteps = useMemo(() => {
     if (!focusMode) return null
     return new Set(rows.map((row) => row.index))
@@ -1270,6 +1296,29 @@ function App({ shareId = null }: { shareId?: string | null }) {
     [navigateToTarget],
   )
 
+  // Переход из обзора моделей к первому шагу сегмента. Цель вне режима «Только
+  // правки» выводит из него, чтобы шаг не остался скрытым.
+  const navigateToModelSegment = useCallback(
+    (index: number) => {
+      if (!replay) return
+      const step = replay.steps[index]
+      if (!step) return
+      pause()
+      const focusTarget = focusStartOf(focusTimeline, index)
+      if (focusMode && focusTarget === null) {
+        setFocusEdits(false)
+        setTimeline(null, { current: step.startMs, retro: step.startMs })
+      } else {
+        const time = focusMode ? focusTarget : step.startMs
+        if (time === null) return
+        seekStep(time)
+      }
+      bumpStepJump()
+      setModelsOpen(false)
+    },
+    [replay, pause, focusMode, focusTimeline, setTimeline, seekStep, bumpStepJump],
+  )
+
   useEffect(() => {
     if (!replay) return
 
@@ -1391,7 +1440,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
               </span>
               <span className="session-source">
                 {sessionSourceLabel(player.session)}
-                {player.session.model ? ` · ${sessionModelLabel(player.session)}` : ''}
+                {modelLabel ? (
+                  <span className="session-model" title={modelTitle || undefined}>
+                    {` · ${modelLabel}`}
+                  </span>
+                ) : null}
                 {player.session.directory ? ` · ${player.session.directory}` : ''}
               </span>
               {sessionMetrics ? (
@@ -1458,6 +1511,22 @@ function App({ shareId = null }: { shareId?: string | null }) {
               data-testid="shorten-paths-toggle"
             >
               <span aria-hidden="true">⇥</span> Пути
+            </button>
+          ) : null}
+          {player.session && modelSegments.length > 0 ? (
+            <button
+              type="button"
+              className="notes-toggle models-toggle"
+              onClick={() => setModelsOpen(true)}
+              disabled={!replay}
+              aria-label={`Модели сессии: ${modelSegments.length}`}
+              title="Обзор моделей сессии: шаги, вызовы и расход по каждой"
+              data-testid="models-toggle"
+            >
+              <span aria-hidden="true">❖</span> Модели
+              <span className="count" data-testid="models-count">
+                {modelSegments.length}
+              </span>
             </button>
           ) : null}
           {player.session ? (
@@ -1567,6 +1636,14 @@ function App({ shareId = null }: { shareId?: string | null }) {
         onClose={() => setSearchOpen(false)}
       />
 
+      {modelsOpen && player.session ? (
+        <ModelsDialog
+          segments={modelSegments}
+          onNavigate={navigateToModelSegment}
+          onClose={() => setModelsOpen(false)}
+        />
+      ) : null}
+
       {notesOpen && player.session ? (
         <NotesDialog
           notes={notes}
@@ -1638,6 +1715,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
           onDeleteNote={deleteNote}
           workspace={workspace}
           shortenPaths={shortenPaths}
+          modelMarkers={modelMarkers}
           comments={shareMode ? comments : undefined}
           canComment={shareMode}
           commentLimitReached={commentLimitReached}

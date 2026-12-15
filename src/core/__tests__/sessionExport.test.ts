@@ -155,6 +155,26 @@ describe('sanitizeSession', () => {
     expect(imported.model).toEqual({ id: 'gpt-6.2-sol', provider: 'openai' })
   })
 
+  it('сохраняет все модели и переключения при повторном импорте', () => {
+    const session = sampleSession()
+    session.models = [
+      { id: 'gpt-6.2-sol', provider: 'openai' },
+      { id: 'gpt-6.2-luna', provider: 'openai' },
+    ]
+    session.modelSwitches = [
+      { ts: 2_000, model: { id: 'gpt-6.2-luna', provider: 'openai' } },
+    ]
+
+    const imported = parseSessionText(serializeSession(session))
+    expect(imported.models).toEqual([
+      { id: 'gpt-6.2-sol', provider: 'openai' },
+      { id: 'gpt-6.2-luna', provider: 'openai' },
+    ])
+    expect(imported.modelSwitches).toEqual([
+      { ts: 2_000, model: { id: 'gpt-6.2-luna', provider: 'openai' } },
+    ])
+  })
+
   it('сохраняет расход и длительность при санитизации и повторном импорте', () => {
     const sanitized = sanitizeSession(sampleSession())
     expect(sanitized.usage).toEqual({ inputTokens: 100, outputTokens: 20, cost: 0.5 })

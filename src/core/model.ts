@@ -28,6 +28,15 @@ export interface SessionModel {
 }
 
 /**
+ * Смена модели по ходу сессии: `model` использована начиная с `ts`. Хранится
+ * отдельно от событий и нужна только для показа метки в ленте «Диалог».
+ */
+export interface SessionModelSwitch {
+  ts: number
+  model: SessionModel
+}
+
+/**
  * Расход сессии или отдельного хода. Все поля необязательны: источник может
  * сообщать только часть значений (например, токены без стоимости), а пустой
  * расход не создаётся вовсе. `cost` хранится в единицах провайдера, не в валюте.
@@ -53,6 +62,10 @@ export interface SessionMeta {
   threadSource?: string
   agent?: SessionAgent
   model?: SessionModel
+  /** Все различные модели сессии в порядке первого использования (при двух и более). */
+  models?: SessionModel[]
+  /** Позиции переключений модели для метки в ленте. */
+  modelSwitches?: SessionModelSwitch[]
   /** Итоговый расход сессии, если источник его сообщает. */
   usage?: SessionUsage
   /** Активная длительность сессии в миллисекундах, если известна. */
@@ -209,6 +222,79 @@ export function asSessionModel(value: unknown): SessionModel | undefined {
   if (!id) return undefined
   const provider = asOptionalString(value.provider)
   return provider ? { id, provider } : { id }
+}
+
+/** Ключ модели для дедупликации по паре `provider` + `id`. */
+export function modelKey(model: SessionModel): string {
+  return `${model.provider ?? ''}\u0000${model.id}`
+}
+
+/** Читает список различных моделей; пустой и одномодельный список отбрасываются. */
+export function asSessionModels(value: unknown): SessionModel[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const models: SessionModel[] = []
+  const seen = new Set<string>()
+  for (const entry of value) {
+    const model = asSessionModel(entry)
+    if (!model) continue
+    const key = modelKey(model)
+    if (seen.has(key)) continue
+    seen.add(key)
+    models.push(model)
+  }
+  return models.length >= 2 ? models : undefined
+}
+
+/** Читает позиции переключений модели из нормализованного `session.v1`. */
+export function asSessionModelSwitches(value: unknown): SessionModelSwitch[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const switches: SessionModelSwitch[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    const ts = entry.ts
+    const model = asSessionModel(entry.model)
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || !model) continue
+    switches.push({ ts, model })
+  }
+  return switches.length > 0 ? switches : undefined
+}
+
+/** Модель хода и время, когда она впервые использована в этом ходе. */
+export interface SessionModelEntry {
+  ts: number
+  model: SessionModel
+}
+
+/**
+ * Собирает модель сессии из ходов в порядке появления: последнюю использованную
+ * (`model`), все различные (`models`, при двух и более) и позиции смен после
+ * исходной модели (`modelSwitches`). Вариант модели не учитывается.
+ */
+export function collectSessionModels(entries: ReadonlyArray<SessionModelEntry>): {
+  model?: SessionModel
+  models?: SessionModel[]
+  modelSwitches?: SessionModelSwitch[]
+} {
+  const models: SessionModel[] = []
+  const seen = new Set<string>()
+  const switches: SessionModelSwitch[] = []
+  let last: SessionModel | undefined
+
+  for (const entry of entries) {
+    const key = modelKey(entry.model)
+    if (!seen.has(key)) {
+      seen.add(key)
+      models.push(entry.model)
+    }
+    if (last && modelKey(last) !== key) switches.push({ ts: entry.ts, model: entry.model })
+    last = entry.model
+  }
+
+  return {
+    model: last,
+    models: models.length >= 2 ? models : undefined,
+    modelSwitches: switches.length > 0 ? switches : undefined,
+  }
 }
 
 const USAGE_KEYS = [

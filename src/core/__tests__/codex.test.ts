@@ -326,6 +326,36 @@ describe('session model', () => {
     ])
 
     expect(session.model).toEqual({ id: 'gpt-6.2-luna', provider: 'openai' })
+    expect(session.models).toEqual([
+      { id: 'gpt-6.2-sol', provider: 'openai' },
+      { id: 'gpt-6.2-luna', provider: 'openai' },
+    ])
+    // Метка ставится на смену после исходной модели, со временем своего хода.
+    expect(session.modelSwitches).toEqual([
+      {
+        ts: Date.parse('2026-07-08T09:16:40.000Z'),
+        model: { id: 'gpt-6.2-luna', provider: 'openai' },
+      },
+    ])
+  })
+
+  it('keeps a single model without a switch list', () => {
+    const session = buildCodexSession([
+      {
+        timestamp: '2026-07-08T09:16:25.944Z',
+        type: 'session_meta',
+        payload: { id: 'codex-single', cwd: 'C:\\work\\demo', model_provider: 'openai' },
+      },
+      {
+        timestamp: '2026-07-08T09:16:30.000Z',
+        type: 'turn_context',
+        payload: { turn_id: 't1', model: 'gpt-6.2-sol' },
+      },
+    ])
+
+    expect(session.model).toEqual({ id: 'gpt-6.2-sol', provider: 'openai' })
+    expect(session.models).toBeUndefined()
+    expect(session.modelSwitches).toBeUndefined()
   })
 
   it('leaves the model undefined when turn_context is absent', () => {
@@ -338,6 +368,8 @@ describe('session model', () => {
     ])
 
     expect(session.model).toBeUndefined()
+    expect(session.models).toBeUndefined()
+    expect(session.modelSwitches).toBeUndefined()
   })
 })
 

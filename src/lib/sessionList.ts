@@ -1,4 +1,4 @@
-import type { SessionMeta, SessionSource } from '../core/model'
+import type { SessionMeta, SessionModel, SessionSource } from '../core/model'
 
 export type SessionSourceFilter = SessionSource | 'all'
 export type SessionEnvironmentFilter = 'all' | 'local' | 'windows' | `wsl:${string}`
@@ -64,11 +64,38 @@ export function sessionSourceLabel(session: SessionMeta): string {
   return 'codex'
 }
 
+/** Подпись одной модели: `id (provider)`, провайдер необязателен. */
+function modelText(model: SessionModel): string {
+  return model.provider ? `${model.id} (${model.provider})` : model.id
+}
+
+/** Модели сессии: `models`, иначе одна `model`, иначе пусто. */
+export function sessionModels(session: SessionMeta): SessionModel[] {
+  if (session.models && session.models.length > 0) return session.models
+  return session.model ? [session.model] : []
+}
+
+/** Сколько моделей показывать в цепочке до сокращения. */
+const MODEL_CHAIN_LIMIT = 3
+
 /** Подпись модели сессии для шапки; пустая строка, если модель неизвестна. */
 export function sessionModelLabel(session: SessionMeta): string {
-  const model = session.model
-  if (!model) return ''
-  return model.provider ? `${model.id} (${model.provider})` : model.id
+  const models = sessionModels(session)
+  if (models.length === 0) return ''
+  if (models.length === 1) return modelText(models[0])
+  const shown = models
+    .slice(0, MODEL_CHAIN_LIMIT)
+    .map((model) => model.id)
+    .join(' → ')
+  const rest = models.length - MODEL_CHAIN_LIMIT
+  return rest > 0 ? `${shown} +${rest}` : shown
+}
+
+/** Подсказка с полным списком моделей, по строке на модель; пусто при одной модели. */
+export function sessionModelTitle(session: SessionMeta): string {
+  const models = sessionModels(session)
+  if (models.length < 2) return ''
+  return models.map(modelText).join('\n')
 }
 
 export function groupLabel(session: SessionMeta): string {
