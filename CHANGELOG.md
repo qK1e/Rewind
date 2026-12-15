@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-15
+
 ### Added
 
 - Модели сессии отображаются в ленте «Диалог» компактными метками в одну строку (`→ id`): исходная — в начале ленты, смены — перед первым шагом новой модели, в том числе в режиме «Только правки». Метка не является шагом и не участвует в навигации, поиске и заметках.
@@ -96,7 +98,8 @@
 - Позиция прокрутки редактора остаётся внутри документа при переходах между шагами.
 - Live-воспроизведение opencode корректно показывает курсор и новые шаги в конце таймлайна.
 
-[Unreleased]: https://github.com/qK1e/Rewind/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/qK1e/Rewind/compare/v1.2.1...HEAD
 [1.0.0]: https://github.com/qK1e/Rewind/releases/tag/v1.0.0
 [1.1.0]: https://github.com/qK1e/Rewind/releases/tag/v1.1.0
 [1.2.0]: https://github.com/qK1e/Rewind/releases/tag/v1.2.0
+[1.2.1]: https://github.com/qK1e/Rewind/releases/tag/v1.2.1
