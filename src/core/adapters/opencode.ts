@@ -2,13 +2,14 @@ import {
   asNumber,
   asOptionalString,
   asString,
+  collectSessionModels,
   isRecord,
   SESSION_FORMAT_VERSION,
   usageHasValues,
   type FileDeltaKind,
   type Session,
   type SessionEvent,
-  type SessionModel,
+  type SessionModelEntry,
   type SessionUsage,
   type ToolCall,
   type ToolPatch,
@@ -258,13 +259,15 @@ function isV2(raw: OpencodeRawSession): boolean {
 }
 
 /**
- * Модель сессии v2 из последнего ассистентского сообщения, где она указана.
- * opencode хранит модель в `session_message.data.model` (`{ id, providerID }`),
- * а не в `session_v2`; при нескольких моделях берётся последняя использованная.
+ * Модели ходов v2 в порядке появления. opencode хранит модель в
+ * `session_message.data.model` (`{ id, providerID }`) ассистентских сообщений;
+ * сообщения отсортированы по времени, поэтому первое появление задаёт порядок.
  */
-function modelFromMessages(raw: OpencodeRawSession): SessionModel | undefined {
-  let model: SessionModel | undefined
-  for (const message of raw.messages) {
+function modelEntriesFromMessages(
+  messages: ReadonlyArray<OpencodeRawMessage>,
+): SessionModelEntry[] {
+  const entries: SessionModelEntry[] = []
+  for (const message of messages) {
     if (message.type !== 'assistant') continue
     const data = messageData(message)
     const value = data.model
@@ -272,9 +275,12 @@ function modelFromMessages(raw: OpencodeRawSession): SessionModel | undefined {
     const id = asOptionalString(value.id)
     if (!id) continue
     const provider = asOptionalString(value.providerID)
-    model = provider ? { id, provider } : { id }
+    entries.push({
+      ts: message.time_created,
+      model: provider ? { id, provider } : { id },
+    })
   }
-  return model
+  return entries
 }
 
 /**
@@ -444,7 +450,9 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
     firstUser && firstUser.kind === 'user_message'
       ? firstUser.text.split('\n')[0].slice(0, 80)
       : 'Untitled session'
-  const model = modelFromMessages(raw)
+  const { model, models, modelSwitches } = collectSessionModels(
+    modelEntriesFromMessages(messages),
+  )
   const usage = usageFromSessionDetail(raw.session)
   const durationMs = durationFromEvents(events)
 
@@ -458,6 +466,8 @@ export function parseOpencodeSession(raw: OpencodeRawSession): Session {
     updatedAt: raw.session.time_updated,
     events,
     ...(model ? { model } : {}),
+    ...(models ? { models } : {}),
+    ...(modelSwitches ? { modelSwitches } : {}),
     ...(usage ? { usage } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
   }

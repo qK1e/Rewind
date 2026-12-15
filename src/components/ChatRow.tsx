@@ -1,6 +1,13 @@
 import { memo, useLayoutEffect, useRef } from 'react'
-import type { MouseEvent, RefObject } from 'react'
-import type { Comment, Note, NoteTarget, SessionEvent } from '../core/model'
+import type { MouseEvent, ReactNode, RefObject } from 'react'
+import type {
+  Comment,
+  Note,
+  NoteTarget,
+  SessionEvent,
+  SessionModel,
+  SessionModelSwitch,
+} from '../core/model'
 import { stepComments } from '../core/comments/comments'
 import { stepNotes } from '../core/notes/notes'
 import { BlockContent } from './BlockContent'
@@ -37,6 +44,18 @@ export interface ChatRowProps {
   workspace?: string
   /** Сокращать ли пути в заголовке tool-карточки. */
   shortenPaths?: boolean
+  /** Переключения модели перед этим шагом; пусто, если смены не было. */
+  markers?: readonly SessionModelSwitch[]
+}
+
+/** Компактная метка переключения модели в ленте: одна строка `→ id`. */
+function ModelSwitchLine({ model }: { model: SessionModel }) {
+  const title = model.provider ? `${model.id} (${model.provider})` : model.id
+  return (
+    <div className="model-switch" title={title} data-testid="model-switch">
+      <span className="model-switch-text">{`→ ${model.id}`}</span>
+    </div>
+  )
 }
 
 /** Вложенные действия, клик по которым выполняет своё действие, а не разворот блока. */
@@ -76,6 +95,7 @@ export const ChatRow = memo(function ChatRow({
   onOutputScroll,
   workspace,
   shortenPaths,
+  markers,
 }: ChatRowProps) {
   const rowRef = useRef<HTMLDivElement>(null)
   const hadSelectionRef = useRef(false)
@@ -150,93 +170,21 @@ export const ChatRow = memo(function ChatRow({
     ) : null
   const commentCount = rowComments.length
 
-  if (event.kind === 'user_message') {
-    return (
-      <div
-        ref={rowRef}
-        className={`bubble user${baseClass}`}
-        onClick={handleRowClick}
-        onMouseDown={rememberSelection}
-        title={rowTitle}
-        data-step-index={index}
-      >
-        <BlockContent
-          event={event}
-          conflict={conflict}
-          fraction={fraction}
-          highlightQuery={highlightQuery}
-          highlightPhrase={highlightPhrase}
-          noteCount={noteCount}
-          commentCount={commentCount}
-          onExpand={expand}
-        />
-        {noteThread}
-        {commentThread}
-      </div>
-    )
-  }
+  const markerLines =
+    markers && markers.length > 0
+      ? markers.map((entry, position) => (
+          <ModelSwitchLine
+            key={`${entry.model.id}:${entry.ts}:${position}`}
+            model={entry.model}
+          />
+        ))
+      : null
 
-  if (event.kind === 'assistant_message') {
-    return (
-      <div
-        ref={rowRef}
-        className={`bubble assistant${baseClass}`}
-        onClick={handleRowClick}
-        onMouseDown={rememberSelection}
-        title={rowTitle}
-        data-step-index={index}
-      >
-        <BlockContent
-          event={event}
-          conflict={conflict}
-          fraction={fraction}
-          highlightQuery={highlightQuery}
-          highlightPhrase={highlightPhrase}
-          noteCount={noteCount}
-          commentCount={commentCount}
-          onExpand={expand}
-        />
-        {noteThread}
-        {commentThread}
-      </div>
-    )
-  }
-
-  if (event.kind === 'reasoning') {
-    return (
-      <div
-        ref={rowRef}
-        className={`reasoning${baseClass}`}
-        onClick={handleRowClick}
-        onMouseDown={rememberSelection}
-        title={rowTitle}
-        data-step-index={index}
-      >
-        <BlockContent
-          event={event}
-          conflict={conflict}
-          fraction={fraction}
-          highlightQuery={highlightQuery}
-          highlightPhrase={highlightPhrase}
-          noteCount={noteCount}
-          commentCount={commentCount}
-          onExpand={expand}
-        />
-        {noteThread}
-        {commentThread}
-      </div>
-    )
-  }
-
-  return (
-    <div
-      ref={rowRef}
-      className={`tool-card${baseClass}`}
-      onClick={handleRowClick}
-      onMouseDown={rememberSelection}
-      title={rowTitle}
-      data-step-index={index}
-    >
+  let cardClassName: string
+  let cardContent: ReactNode
+  if (event.kind === 'tool') {
+    cardClassName = `tool-card${baseClass}`
+    cardContent = (
       <BlockContent
         event={event}
         conflict={conflict}
@@ -249,8 +197,40 @@ export const ChatRow = memo(function ChatRow({
         workspace={workspace}
         shortenPaths={shortenPaths}
       />
-      {noteThread}
-      {commentThread}
+    )
+  } else {
+    cardClassName =
+      event.kind === 'reasoning'
+        ? `reasoning${baseClass}`
+        : `bubble ${event.kind === 'user_message' ? 'user' : 'assistant'}${baseClass}`
+    cardContent = (
+      <BlockContent
+        event={event}
+        conflict={conflict}
+        fraction={fraction}
+        highlightQuery={highlightQuery}
+        highlightPhrase={highlightPhrase}
+        noteCount={noteCount}
+        commentCount={commentCount}
+        onExpand={expand}
+      />
+    )
+  }
+
+  return (
+    <div className="chat-row" ref={rowRef}>
+      {markerLines}
+      <div
+        className={cardClassName}
+        onClick={handleRowClick}
+        onMouseDown={rememberSelection}
+        title={rowTitle}
+        data-step-index={index}
+      >
+        {cardContent}
+        {noteThread}
+        {commentThread}
+      </div>
     </div>
   )
 })

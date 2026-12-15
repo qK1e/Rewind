@@ -17,6 +17,7 @@ import {
   projectKey,
   sessionKey,
   sessionModelLabel,
+  sessionModelTitle,
   sessionSourceLabel,
   sourceCounts,
   subagentSessionCount,
@@ -229,6 +230,54 @@ describe('sessionList', () => {
         }),
       ),
     ).toBe('gpt-6.2-sol')
+  })
+
+  it('shows a model chain for several models and truncates after three', () => {
+    const models = [
+      { id: 'a', provider: 'p1' },
+      { id: 'b', provider: 'p2' },
+      { id: 'c', provider: 'p3' },
+      { id: 'd', provider: 'p4' },
+    ]
+    expect(
+      sessionModelLabel(
+        session({ id: 'm2', source: 'opencode', title: 'M', models: models.slice(0, 2) }),
+      ),
+    ).toBe('a → b')
+    expect(
+      sessionModelLabel(
+        session({ id: 'm3', source: 'opencode', title: 'M', models: models.slice(0, 3) }),
+      ),
+    ).toBe('a → b → c')
+    expect(
+      sessionModelLabel(session({ id: 'm4', source: 'opencode', title: 'M', models })),
+    ).toBe('a → b → c +1')
+  })
+
+  it('builds a full model tooltip only for several models', () => {
+    expect(
+      sessionModelTitle(
+        session({
+          id: 'one',
+          source: 'opencode',
+          title: 'M',
+          model: { id: 'a', provider: 'p' },
+        }),
+      ),
+    ).toBe('')
+    expect(
+      sessionModelTitle(
+        session({
+          id: 'two',
+          source: 'opencode',
+          title: 'M',
+          models: [
+            { id: 'a', provider: 'p1' },
+            { id: 'b' },
+          ],
+        }),
+      ),
+    ).toBe('a (p1)\nb')
   })
 
   it('groups sessions by source and environment in a stable order', () => {

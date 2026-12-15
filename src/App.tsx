@@ -40,7 +40,7 @@ import {
   writeRevealChunk,
   writeRevealContent,
 } from './core/engine/typing'
-import type { Comment, Note, NoteTarget, SessionMeta } from './core/model'
+import type { Comment, Note, NoteTarget, SessionMeta, SessionModelSwitch } from './core/model'
 import {
   searchSession,
   type SearchHit,
@@ -114,7 +114,7 @@ import {
   fileCommentCounts,
 } from './core/comments/comments'
 import { bundledChangelog } from './lib/changelog'
-import { sessionKey, sessionModelLabel, sessionSourceLabel } from './lib/sessionList'
+import { sessionKey, sessionModelLabel, sessionModelTitle, sessionSourceLabel } from './lib/sessionList'
 import { sessionMetricsLabel } from './lib/sessionMetrics'
 import { STEP_END_EPSILON_MS } from './lib/timeline'
 
@@ -674,6 +674,24 @@ function App({ shareId = null }: { shareId?: string | null }) {
         : '',
     [player.session, replay],
   )
+  const modelLabel = player.session ? sessionModelLabel(player.session) : ''
+  const modelTitle = player.session ? sessionModelTitle(player.session) : ''
+  // Метки переключения модели привязываются к шагу по времени: первый шаг, чьё
+  // время не раньше переключения, идёт сразу после метки.
+  const modelMarkers = useMemo(() => {
+    const markers = new Map<number, SessionModelSwitch[]>()
+    const switches = player.session?.modelSwitches
+    if (!switches || switches.length === 0 || !replay) return markers
+    for (const entry of switches) {
+      let index = replay.steps.findIndex((step) => step.event.ts >= entry.ts)
+      if (index < 0) index = replay.steps.length - 1
+      if (index < 0) continue
+      const list = markers.get(index)
+      if (list) list.push(entry)
+      else markers.set(index, [entry])
+    }
+    return markers
+  }, [player.session, replay])
   const focusTimeline = useMemo(
     () =>
       replay
@@ -1391,7 +1409,11 @@ function App({ shareId = null }: { shareId?: string | null }) {
               </span>
               <span className="session-source">
                 {sessionSourceLabel(player.session)}
-                {player.session.model ? ` · ${sessionModelLabel(player.session)}` : ''}
+                {modelLabel ? (
+                  <span className="session-model" title={modelTitle || undefined}>
+                    {` · ${modelLabel}`}
+                  </span>
+                ) : null}
                 {player.session.directory ? ` · ${player.session.directory}` : ''}
               </span>
               {sessionMetrics ? (
@@ -1638,6 +1660,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
           onDeleteNote={deleteNote}
           workspace={workspace}
           shortenPaths={shortenPaths}
+          modelMarkers={focusMode ? undefined : modelMarkers}
           comments={shareMode ? comments : undefined}
           canComment={shareMode}
           commentLimitReached={commentLimitReached}

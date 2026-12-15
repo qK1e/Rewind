@@ -1,13 +1,14 @@
 import {
   asOptionalString,
   asString,
+  collectSessionModels,
   isRecord,
   SESSION_FORMAT_VERSION,
   usageHasValues,
   type Session,
   type SessionAgent,
   type SessionEvent,
-  type SessionModel,
+  type SessionModelEntry,
   type SessionUsage,
   type ToolCall,
   type ToolEvent,
@@ -250,7 +251,7 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
   let metaSeen = false
   let lastTs = 0
   let modelProvider: string | undefined
-  let model: SessionModel | undefined
+  const modelEntries: SessionModelEntry[] = []
   let usage: SessionUsage | undefined
   let sessionDurationMs = 0
 
@@ -284,10 +285,15 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
     }
 
     if (type === 'turn_context') {
-      // Модель текущего хода: Codex пишет её в `turn_context.model`, а провайдера —
-      // в `session_meta.model_provider`. При нескольких ходах берётся последний.
+      // Модель хода: Codex пишет её в `turn_context.model`, а провайдера — один
+      // раз на rollout в `session_meta.model_provider`.
       const id = asOptionalString(payload.model)
-      if (id) model = modelProvider ? { id, provider: modelProvider } : { id }
+      if (id) {
+        modelEntries.push({
+          ts,
+          model: modelProvider ? { id, provider: modelProvider } : { id },
+        })
+      }
       return
     }
 
@@ -528,6 +534,7 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
     firstUser && firstUser.kind === 'user_message'
       ? firstUser.text.split('\n')[0].slice(0, 80).trim() || 'Codex session'
       : 'Codex session'
+  const { model, models, modelSwitches } = collectSessionModels(modelEntries)
 
   return {
     version: SESSION_FORMAT_VERSION,
@@ -542,6 +549,8 @@ export function buildCodexSession(records: unknown[], fallbackId = 'codex-sessio
     threadSource,
     agent,
     ...(model ? { model } : {}),
+    ...(models ? { models } : {}),
+    ...(modelSwitches ? { modelSwitches } : {}),
     ...(usage ? { usage } : {}),
     ...(sessionDurationMs > 0 ? { durationMs: sessionDurationMs } : {}),
   }

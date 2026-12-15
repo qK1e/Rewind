@@ -3,6 +3,8 @@ import {
   asNumber,
   asOptionalString,
   asSessionModel,
+  asSessionModels,
+  asSessionModelSwitches,
   asSessionUsage,
   asString,
   isRecord,
@@ -222,6 +224,8 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
   const fsDeltas = coerceFsDeltas(record.fsDeltas)
   const notes = coerceNotes(record.notes)
   const model = asSessionModel(record.model)
+  const models = asSessionModels(record.models)
+  const modelSwitches = asSessionModelSwitches(record.modelSwitches)
   const usage = asSessionUsage(record.usage)
   const durationMs =
     typeof record.durationMs === 'number' && Number.isFinite(record.durationMs)
@@ -245,6 +249,8 @@ export function parseGenericSession(input: unknown, fallbackId = 'generic-sessio
     updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : events.at(-1)?.ts,
     events,
     ...(model ? { model } : {}),
+    ...(models ? { models } : {}),
+    ...(modelSwitches ? { modelSwitches } : {}),
     ...(usage ? { usage } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(fsDeltas.length > 0 ? { fsDeltas } : {}),

@@ -695,7 +695,7 @@ describe('v2 metadata.files patches', () => {
 })
 
 describe('session model', () => {
-  it('reads the model of the last assistant message in a v2 session', () => {
+  it('reads the last model and all distinct models in first-use order', () => {
     const raw = opencodeV2Raw()
     raw.messages[1] = {
       ...raw.messages[1],
@@ -717,10 +717,66 @@ describe('session model', () => {
       id: 'deepseek/deepseek-v4.1-flash',
       provider: 'devhands',
     })
+    expect(session.models).toEqual([
+      { id: 'openai/gpt-6.2-sol', provider: 'openrouter' },
+      { id: 'deepseek/deepseek-v4.1-flash', provider: 'devhands' },
+    ])
+    // Исходная модель меткой не помечается — только смена на вторую.
+    expect(session.modelSwitches).toEqual([
+      {
+        ts: raw.messages[2].time_created,
+        model: { id: 'deepseek/deepseek-v4.1-flash', provider: 'devhands' },
+      },
+    ])
+  })
+
+  it('keeps one switch per change and dedups the distinct list for A → B → A', () => {
+    const raw = opencodeV2Raw()
+    const modelA = { id: 'openai/gpt-6.2-sol', providerID: 'openrouter' }
+    const modelB = { id: 'deepseek/deepseek-v4.1-flash', providerID: 'devhands' }
+    raw.messages[1] = { ...raw.messages[1], data: { model: modelA } }
+    raw.messages[2] = { ...raw.messages[2], data: { model: modelB } }
+    raw.messages.push({
+      id: 'msg-asst-3',
+      type: 'assistant',
+      time_created: 2500,
+      data: { content: [], time: { created: 2500, completed: 2600 }, model: modelA },
+    })
+
+    const session = parseOpencodeSession(raw)
+    expect(session.model).toEqual({ id: 'openai/gpt-6.2-sol', provider: 'openrouter' })
+    expect(session.models).toEqual([
+      { id: 'openai/gpt-6.2-sol', provider: 'openrouter' },
+      { id: 'deepseek/deepseek-v4.1-flash', provider: 'devhands' },
+    ])
+    expect(session.modelSwitches).toEqual([
+      { ts: 1900, model: { id: 'deepseek/deepseek-v4.1-flash', provider: 'devhands' } },
+      { ts: 2500, model: { id: 'openai/gpt-6.2-sol', provider: 'openrouter' } },
+    ])
+  })
+
+  it('ignores the model variant and a single model', () => {
+    const raw = opencodeV2Raw()
+    raw.messages[1] = {
+      ...raw.messages[1],
+      data: { model: { id: 'openai/gpt-6.2-sol', providerID: 'openrouter', variant: 'high' } },
+    }
+    raw.messages[2] = {
+      ...raw.messages[2],
+      data: { model: { id: 'openai/gpt-6.2-sol', providerID: 'openrouter', variant: 'low' } },
+    }
+
+    const session = parseOpencodeSession(raw)
+    expect(session.model).toEqual({ id: 'openai/gpt-6.2-sol', provider: 'openrouter' })
+    expect(session.models).toBeUndefined()
+    expect(session.modelSwitches).toBeUndefined()
   })
 
   it('leaves the model undefined when no assistant message has one', () => {
-    expect(parseOpencodeSession(opencodeV2Raw()).model).toBeUndefined()
+    const session = parseOpencodeSession(opencodeV2Raw())
+    expect(session.model).toBeUndefined()
+    expect(session.models).toBeUndefined()
+    expect(session.modelSwitches).toBeUndefined()
   })
 })
 

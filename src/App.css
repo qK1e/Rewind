@@ -1347,6 +1347,38 @@
   margin-top: -8px;
 }
 
+.chat-row {
+  display: block;
+}
+
+/* Компактная метка переключения модели: одна строка `→ id`. */
+.model-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.model-switch::before,
+.model-switch::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-soft);
+}
+
+.model-switch-text {
+  flex: none;
+  max-width: 80%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .empty-hint {
   color: var(--text-faint);
   font-size: 12px;
