@@ -368,27 +368,37 @@ function App({ shareId = null }: { shareId?: string | null }) {
   const appliedShareRef = useRef<PreparedSession | null>(null)
   const shareExpiresAt = shared.state.kind === 'ready' ? shared.state.expiresAt : null
 
+  // Чтение списка сессий вынесено в переиспользуемый обработчик: его вызывают
+  // и первичная загрузка, и кнопка обновления в окне выбора. Повторный запуск
+  // блокируется, пока предыдущее чтение не завершилось.
+  const sessionsLoadingRef = useRef(false)
+  const refreshSessions = useCallback(async () => {
+    if (sessionsLoadingRef.current) return
+    sessionsLoadingRef.current = true
+    setSessionsLoading(true)
+    try {
+      const [opencode, codex] = await Promise.allSettled([
+        listOpencodeSessions(),
+        listCodexSessions(),
+      ])
+      const merged: SessionMeta[] = []
+      if (opencode.status === 'fulfilled') merged.push(...opencode.value)
+      if (codex.status === 'fulfilled') merged.push(...codex.value)
+      setSessions(merged)
+      if (opencode.status === 'rejected') {
+        const cause = opencode.reason
+        setError(cause instanceof Error ? cause.message : String(cause))
+      }
+    } finally {
+      sessionsLoadingRef.current = false
+      setSessionsLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     if (!isTauri) return
-    const loadSessions = async () => {      try {
-        const [opencode, codex] = await Promise.allSettled([
-          listOpencodeSessions(),
-          listCodexSessions(),
-        ])
-        const merged: SessionMeta[] = []
-        if (opencode.status === 'fulfilled') merged.push(...opencode.value)
-        if (codex.status === 'fulfilled') merged.push(...codex.value)
-        setSessions(merged)
-        if (opencode.status === 'rejected') {
-          const cause = opencode.reason
-          setError(cause instanceof Error ? cause.message : String(cause))
-        }
-      } finally {
-        setSessionsLoading(false)
-      }
-    }
-    void loadSessions()
-  }, [isTauri])
+    void refreshSessions()
+  }, [isTauri, refreshSessions])
 
   useEffect(() => {
     if (shareId) return
@@ -1405,6 +1415,7 @@ function App({ shareId = null }: { shareId?: string | null }) {
               onDemo={() => load(createDemoRequest)}
               onOpenFile={openFile}
               onSelectSession={openSession}
+              onRefreshSessions={refreshSessions}
             />
           )}
         </div>
